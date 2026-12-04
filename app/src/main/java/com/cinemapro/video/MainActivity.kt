@@ -10,27 +10,29 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.display.DisplayManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.provider.MediaStore
-import android.util.Range
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -42,107 +44,109 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.CaptureRequestOptions
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
-import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExtendableBuilder
-import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.FallbackStrategy
-import androidx.camera.video.MediaStoreOutputOptions
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
-import androidx.camera.video.Recorder
-import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
-import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.cinemapro.video.databinding.ActivityMainBinding
+import com.cinemapro.video.engine.AudioEngine
+import com.cinemapro.video.engine.CameraCaps
+import com.cinemapro.video.engine.CameraCatalog
+import com.cinemapro.video.engine.CameraController
+import com.cinemapro.video.engine.FocusMode
+import com.cinemapro.video.engine.FormatOption
+import com.cinemapro.video.engine.GlRenderer
+import com.cinemapro.video.engine.LensSpec
+import com.cinemapro.video.engine.LiveResult
+import com.cinemapro.video.engine.Looks
+import com.cinemapro.video.engine.RecordConfig
+import com.cinemapro.video.engine.Recorder
+import com.cinemapro.video.engine.ShotParams
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
-class MainActivity : AppCompatActivity(), SensorEventListener {
+class MainActivity : AppCompatActivity(), SensorEventListener,
+    CameraController.Listener, GlRenderer.Listener, AudioEngine.LevelListener {
 
-    /** Daftar pilihan yang bisa dibuka di panel kanan. */
-    private enum class ListKind { RES, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, MENU }
+    private enum class ListKind { RES, PROJECT_FPS, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, ASPECT, MENU, PROJECTS }
 
-    /** Semua pengaturan pengguna. null = otomatis. */
-    private class ProSettings {
-        var quality: Quality = Quality.FHD
-        var fps = 30
-        var iso: Int? = null
-        var shutterNs: Long? = null
-        var awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
-        var focusDiopter: Float? = null
-        var evIndex = 0
-        var effect = CaptureRequest.CONTROL_EFFECT_MODE_OFF
-        var showGrid = true
-        var showFrame = false
-        var showLevel = true
-        var showHistogram = true
-        var stabilization = true
-        var torch = false
-        var aeLock = false
-        var awbLock = false
-        var cleanDisplay = false
-    }
+    private class Row(val label: String, val value: String? = null, val key: String = label)
 
-    private class Row(val label: String, val value: String? = null)
+    private data class LensChoice(val lens: LensSpec, val zoom: Float, val label: String)
 
     private lateinit var b: ActivityMainBinding
-    private val s = ProSettings()
+    private lateinit var s: Settings
+    private lateinit var renderer: GlRenderer
+    private lateinit var controller: CameraController
+    private val audio = AudioEngine()
 
-    private var provider: ProcessCameraProvider? = null
-    private var camera: Camera? = null
+    private var lenses: List<LensSpec> = emptyList()
+    private var lensChoices: List<LensChoice> = emptyList()
+    private var lens: LensSpec? = null
     private var caps: CameraCaps? = null
-    private var videoCapture: VideoCapture<Recorder>? = null
-    private var recording: Recording? = null
-    private var lensFacing = CameraSelector.LENS_FACING_BACK
-    private var zoomRatio = 1f
-    private var minZoom = 1f
-    private var maxZoom = 1f
+    private var formats: List<FormatOption> = emptyList()
+    private val fpsByFormat = HashMap<String, List<Int>>()
+    private var format: FormatOption? = null
+    private var highSpeed = false
+    private var cameraReady = false
+
+    private var recorder: Recorder? = null
+    private var stopping = false
     private var lastVideo: Uri? = null
     private var clipNumber = 1
 
-    private var listKind: ListKind? = null
-    private val listAdapter = PickAdapter()
+    // fokus
+    private var focusMode = FocusMode.CONTINUOUS
+    private var focusDiopter = 0f
+    private var focusPoint: Pair<Float, Float>? = null
     private var focusA: Float? = null
     private var focusB: Float? = null
     private var focusAnimator: ValueAnimator? = null
+    private var tapLockPending = false
 
-    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    // WB custom
+    private var wbMeasuring = false
+    private var wbBefore: Pair<Int, Boolean>? = null
+
+    private var listKind: ListKind? = null
+    private val listAdapter = PickAdapter()
+    private var meanLuma = 0.45f
+
+    private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var sensorManager: SensorManager
     private var smoothTilt = 0f
 
     private val isoStops = listOf(
-        50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
-        1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 12800
+        25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
+        1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800
     )
-    private val shutterDenoms =
-        listOf(8000, 4000, 2000, 1000, 500, 250, 125, 100, 60, 50, 48, 30, 25, 24)
-    private val zoomPresets = listOf(0.5f, 0.6f, 1f, 2f, 3f, 5f, 10f)
+    private val shutterAngles = listOf(
+        360f, 270f, 216f, 180f, 172.8f, 150f, 144f, 120f, 112.5f, 90f, 72f, 45f, 22.5f, 11.25f, 5.6f
+    )
+    private val projectFpsOptions = listOf(23.98f, 24f, 25f, 29.97f, 30f, 48f, 50f, 59.94f, 60f)
+    private val aspectOptions = listOf(
+        0f to "Off", 2.76f to "2.76:1 Ultra Panavision", 2.39f to "2.39:1 Anamorphic",
+        2.35f to "2.35:1 Scope", 2.20f to "2.20:1 70mm", 2.00f to "2.00:1 Univisium",
+        1.85f to "1.85:1 Flat", 1.66f to "1.66:1 Europa", 1.43f to "1.43:1 IMAX",
+        4f / 3f to "4:3", 1f to "1:1", 9f / 16f to "9:16 Vertikal"
+    )
 
+    private val ticker = object : Runnable {
+        override fun run() {
+            val r = recorder
+            if (r != null && !stopping) b.txtTimecode.text = timecode(r.durationNs())
+            handler.postDelayed(this, 40)
+        }
+    }
     private val statusTicker = object : Runnable {
         override fun run() {
             updateInfoStrip()
@@ -154,24 +158,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             if (has(Manifest.permission.CAMERA)) {
                 b.txtMessage.visibility = View.GONE
-                startCamera()
+                startEverything()
             } else {
                 b.txtMessage.visibility = View.VISIBLE
             }
         }
 
-    private val orientationListener by lazy {
-        object : OrientationEventListener(this) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN || recording != null) return
-                val rotation = when (orientation) {
-                    in 45 until 135 -> Surface.ROTATION_270
-                    in 225 until 315 -> Surface.ROTATION_90
-                    else -> return
-                }
-                videoCapture?.targetRotation = rotation
-            }
-        }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) = applyRotation()
     }
 
     // ================================================================ lifecycle
@@ -183,13 +179,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        s = Settings(this)
 
-        b.txtProject.text = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
+        renderer = GlRenderer()
+        renderer.listener = this
+        controller = CameraController(this)
+        audio.levelListener = this
+
         setupUi()
+        lenses = CameraCatalog.lenses(this)
+        buildLensChoices()
         updateUi()
-
-        val missing = requiredPermissions().filterNot { has(it) }
-        if (missing.isEmpty()) startCamera() else permissionLauncher.launch(missing.toTypedArray())
     }
 
     override fun onResume() {
@@ -198,50 +198,68 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         sensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        if (orientationListener.canDetectOrientation()) orientationListener.enable()
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, handler)
         handler.post(statusTicker)
-        loadLatestClip()
+        handler.post(ticker)
+
+        val missing = requiredPermissions().filterNot { has(it) }
+        if (missing.isEmpty()) startEverything() else permissionLauncher.launch(missing.toTypedArray())
     }
 
     override fun onPause() {
         super.onPause()
+        if (recorder != null) stopRecording(blocking = true)
         sensorManager.unregisterListener(this)
-        orientationListener.disable()
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         handler.removeCallbacks(statusTicker)
+        handler.removeCallbacks(ticker)
         focusAnimator?.cancel()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        recording?.stop()
+        controller.closeBlocking()
+        cameraReady = false
+        audio.stop()
+        b.audioMeter.reset()
+        s.save()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        analysisExecutor.shutdown()
-        ioExecutor.shutdown()
+        controller.release()
+        renderer.release()
+        io.shutdown()
     }
 
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (b.pageGrid.visibility != View.VISIBLE) showGridPage() else super.onBackPressed()
+        if (b.pageGrid.visibility != View.VISIBLE) {
+            if (wbMeasuring) cancelWbCustom()
+            showGridPage()
+        } else super.onBackPressed()
+    }
+
+    private fun startEverything() {
+        if (has(Manifest.permission.RECORD_AUDIO)) {
+            audio.gainDb = s.micGain
+            audio.start()
+        }
+        if (lenses.isEmpty()) {
+            lenses = CameraCatalog.lenses(this)
+            buildLensChoices()
+        }
+        openCamera()
+        loadLatestClip()
     }
 
     // ================================================================ permissions
 
     private fun requiredPermissions(): List<String> {
         val list = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-            list += Manifest.permission.WRITE_EXTERNAL_STORAGE
-        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) list += Manifest.permission.WRITE_EXTERNAL_STORAGE
         return list
     }
 
     private fun has(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-    // ================================================================ UI setup
 
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -251,96 +269,307 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    // ================================================================ kamera
+
+    private fun buildLensChoices() {
+        val list = mutableListOf<LensChoice>()
+        val back = lenses.filter { !it.front }
+        val main = back.minByOrNull { abs(it.eqFocal - 26) }
+        for (l in back) list += LensChoice(l, 1f, l.label)
+        if (main != null) {
+            try {
+                val c = CameraCatalog.caps(this, main)
+                val lo = c.minZoom
+                if (lo < 0.95f && back.none { it.eqFocal < main.eqFocal * 0.8f }) {
+                    list += LensChoice(main, lo, "${(main.eqFocal * lo).roundToInt()}mm  (${fmt1(lo)}x)")
+                }
+                for (z in listOf(2f, 3f, 5f)) {
+                    if (z <= c.maxZoom + 0.01f && back.none { abs(it.eqFocal - main.eqFocal * z) < main.eqFocal * 0.3f }) {
+                        list += LensChoice(main, z, "${(main.eqFocal * z).roundToInt()}mm  (${fmt1(z)}x)")
+                    }
+                }
+            } catch (e: Exception) {
+            }
+        }
+        lenses.filter { it.front }.forEach { list += LensChoice(it, 1f, it.label) }
+        lensChoices = list.sortedWith(compareBy<LensChoice> { it.lens.front }.thenBy { it.lens.eqFocal * it.zoom })
+    }
+
+    private fun openCamera() {
+        if (!has(Manifest.permission.CAMERA)) return
+        if (lenses.isEmpty()) {
+            toast("Kamera tidak ditemukan")
+            return
+        }
+        val l = lenses.firstOrNull { it.id == s.lensId }
+            ?: lenses.filter { !it.front }.minByOrNull { abs(it.eqFocal - 26) }
+            ?: lenses.first()
+        lens = l
+        s.lensId = l.id
+        val c = try {
+            CameraCatalog.caps(this, l)
+        } catch (e: Exception) {
+            toast("Kamera tidak bisa dibaca")
+            return
+        }
+        caps = c
+        if (!CameraCatalog.hasEncoder(CameraCatalog.MIME_HEVC)) s.hevc = false
+        formats = c.formats(mime())
+        fpsByFormat.clear()
+        formats.forEach { fpsByFormat[it.key] = c.fpsOptions(it, mime()) }
+        if (formats.isEmpty()) {
+            toast("Tidak ada format video yang didukung")
+            return
+        }
+
+        var f = formats.firstOrNull { it.key == s.formatKey }
+            ?: formats.firstOrNull { it.key == "1920x1080" } ?: formats.first()
+        var fpsList = fpsByFormat[f.key].orEmpty()
+        if (s.fps !in fpsList) {
+            // fps tidak ada di resolusi ini: cari resolusi tertinggi yang sanggup
+            val best = c.bestFormatFor(s.fps, f.aspect, mime())
+            if (best != null && s.fps > 60) {
+                f = best
+                fpsList = fpsByFormat[f.key].orEmpty()
+            } else {
+                s.fps = fpsList.filter { it <= 60 }.minByOrNull { abs(it - s.projectFps.roundToInt()) }
+                    ?: fpsList.firstOrNull() ?: 30
+            }
+        }
+        format = f
+        s.formatKey = f.key
+        if (!c.manualSensor) {
+            s.isoAuto = true; s.shutterAuto = true
+        }
+
+        val size = c.cameraSizeFor(f, s.fps) ?: android.util.Size(f.width, f.height)
+        highSpeed = c.isHighSpeed(f, s.fps)
+        renderer.front = l.front
+        renderer.look = Looks.of(s.look)
+        applyRotation()
+        applyCrop()
+        cameraReady = false
+        val target = renderer.cameraSurface(size)
+        controller.open(c, size, s.fps, highSpeed, target, shot(), this)
+        updateUi()
+    }
+
+    private fun mime() = if (s.hevc) CameraCatalog.MIME_HEVC else CameraCatalog.MIME_AVC
+
+    private fun shot() = ShotParams(
+        isoAuto = s.isoAuto,
+        iso = s.iso,
+        shutterAuto = s.shutterAuto,
+        exposureNs = exposureNs(),
+        evSteps = s.evSteps,
+        aeLock = s.aeLock,
+        focusMode = focusMode,
+        focusDiopter = focusDiopter,
+        focusPoint = focusPoint,
+        awbMode = if (s.awbCustom) CaptureRequest.CONTROL_AWB_MODE_AUTO else s.awbMode,
+        awbLock = s.awbCustom,
+        awbMeasureCenter = wbMeasuring,
+        torch = s.torch,
+        stabiliser = s.stabiliser,
+        zoom = s.zoom,
+    )
+
+    private fun pushShot() {
+        controller.apply(shot())
+    }
+
+    private fun exposureNs(): Long = (s.shutterAngle / 360.0 / s.fps * 1e9).toLong()
+
+    private fun applyRotation() {
+        @Suppress("DEPRECATION")
+        val rot = when (windowManager.defaultDisplay.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        val extra = if (s.rotate180) 180 else 0
+        renderer.displayRotation = rot
+        renderer.extraRotation = extra
+        controller.displayRotation = rot
+        controller.extraRotation = extra
+    }
+
+    /** Ukuran video yang direkam (memperhitungkan crop rasio sinema). */
+    private fun encodeSize(f: FormatOption): Pair<Int, Int> {
+        val r = s.aspect
+        if (!s.aspectCrop || r <= 0f || abs(r - f.aspect) < 0.01f) return f.width to f.height
+        val size = if (r > f.aspect) f.width to align16(f.width / r) else align16(f.height * r) to f.height
+        return if (CameraCatalog.encoderSupports(mime(), size.first, size.second, minOf(s.fps, 60))) size
+        else f.width to f.height
+    }
+
+    private fun align16(v: Float) = ((v / 16f).roundToInt() * 16).coerceAtLeast(16)
+
+    private fun applyCrop() {
+        val f = format ?: return
+        val (w, h) = encodeSize(f)
+        val crop = floatArrayOf(w.toFloat() / f.width, h.toFloat() / f.height)
+        renderer.previewCrop = crop
+        renderer.encoderCrop = crop
+        b.previewFrame.ratio = w.toFloat() / h
+    }
+
+    // ---------------------------------------------------------------- callback kamera
+
+    override fun onCameraReady() {
+        cameraReady = true
+        updateUi()
+    }
+
+    override fun onCameraError(message: String) {
+        toast(message)
+        if (highSpeed) {
+            // sesi high-speed gagal: kembali ke 30 fps
+            s.fps = 30
+            openCamera()
+        }
+    }
+
+    override fun onLiveResult(result: LiveResult) {
+        val c = caps ?: return
+        if (s.isoAuto && result.iso != null && listKind != ListKind.ISO) b.valIso.text = "Auto"
+        if (focusMode == FocusMode.CONTINUOUS && result.focusDiopter != null && c.minFocusDiopter > 0f) {
+            if (b.pageFocus.visibility == View.VISIBLE) {
+                b.focusSlider.value = result.focusDiopter / c.minFocusDiopter
+            }
+        }
+    }
+
+    override fun onAfLocked(diopter: Float?) {
+        val c = caps ?: return
+        if (!tapLockPending) return
+        tapLockPending = false
+        if (diopter != null && c.minFocusDiopter > 0f) {
+            // Kunci di jarak hasil AF -> fokus manual, bisa disimpan sebagai A/B
+            focusMode = FocusMode.MANUAL
+            focusDiopter = diopter.coerceIn(0f, c.minFocusDiopter)
+            pushShot()
+        }
+        updateUi()
+    }
+
+    override fun onAnalysis(histogram: FloatArray, meanLuma: Float) {
+        this.meanLuma = meanLuma
+        if (s.histogram && !s.clean) b.histogram.setData(histogram)
+        if (isManual() && s.meteredManual) b.evRuler.setEv(meteredEv())
+    }
+
+    override fun onLevels(leftDb: Float, rightDb: Float) {
+        b.audioMeter.setLevels(leftDb, rightDb)
+    }
+
+    /** Selisih eksposur terhadap abu-abu tengah 18% (untuk Metered manual). */
+    private fun meteredEv(): Float {
+        val lin = Math.pow(meanLuma.coerceAtLeast(0.002f).toDouble(), 2.2)
+        return (ln(lin / 0.18) / ln(2.0)).toFloat().coerceIn(-2f, 2f)
+    }
+
+    private fun isManual() = caps?.manualSensor == true && !highSpeed && (!s.isoAuto || !s.shutterAuto)
+
+    // ================================================================ UI setup
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun setupUi() {
-        // Grid parameter
         b.cellRes.setOnClickListener { openList(ListKind.RES) }
-        b.cellProjectFps.setOnClickListener { openList(ListKind.FPS) }
+        b.cellProjectFps.setOnClickListener { openList(ListKind.PROJECT_FPS) }
         b.cellFps.setOnClickListener { openList(ListKind.FPS) }
         b.cellLook.setOnClickListener { openList(ListKind.LOOK) }
-        b.evRuler.setOnClickListener { openList(ListKind.EV) }
         b.cellLens.setOnClickListener { openList(ListKind.LENS) }
         b.cellIso.setOnClickListener { openList(ListKind.ISO) }
         b.cellShutter.setOnClickListener { openList(ListKind.SHUTTER) }
         b.cellWb.setOnClickListener { openList(ListKind.WB) }
+        b.cellAspect.setOnClickListener { openList(ListKind.ASPECT) }
         b.cellFocus.setOnClickListener { openFocusPage() }
+        b.evRuler.setOnClickListener { openList(ListKind.EV) }
         b.btnMenu.setOnClickListener { openList(ListKind.MENU) }
+        b.txtProject.setOnClickListener { openList(ListKind.PROJECTS) }
 
-        // Halaman daftar
         b.listView.adapter = listAdapter
         b.listView.setOnItemClickListener { _, _, position, _ -> onListPick(position) }
         b.txtListTitle.setOnClickListener { showGridPage() }
-        b.btnListAuto.setOnClickListener { onListAuto() }
+        b.btnListAuto.setOnClickListener { onListHeaderButton() }
 
-        // Halaman fokus
-        b.txtFocusBack.setOnClickListener { showGridPage() }
-        b.seekFocus.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        // WB tint
+        val tint = object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                val c = caps ?: return
-                focusAnimator?.cancel()
-                s.focusDiopter = c.minFocusDiopter * progress / 1000f
-                applyCameraSettings()
-                updateUi()
+                if (seekBar == b.seekBa) s.ba = progress - 9 else s.gm = progress - 9
+                applyWbTint()
+                updateWbLabels()
             }
-
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
             override fun onStopTrackingTouch(seekBar: SeekBar) {}
-        })
-        b.btnFocusA.setOnClickListener { rackFocusTo(focusA, "A") }
-        b.btnFocusB.setOnClickListener { rackFocusTo(focusB, "B") }
-        b.btnFocusA.setOnLongClickListener {
-            focusA = s.focusDiopter ?: 0f
-            toast("Titik A disimpan")
-            updateUi()
-            true
         }
-        b.btnFocusB.setOnLongClickListener {
-            focusB = s.focusDiopter ?: 0f
-            toast("Titik B disimpan")
-            updateUi()
-            true
+        b.seekBa.setOnSeekBarChangeListener(tint)
+        b.seekGm.setOnSeekBarChangeListener(tint)
+        b.btnWbCancel.setOnClickListener { cancelWbCustom(); openList(ListKind.WB) }
+        b.btnWbSet.setOnClickListener { setWbCustom() }
+
+        // Fokus
+        b.focusSlider.onChange = { v -> setManualFocus(v) }
+        b.btnFocusA.setOnClickListener { onFocusMark(isA = true) }
+        b.btnFocusB.setOnClickListener { onFocusMark(isA = false) }
+        b.btnFocusA.setOnLongClickListener { focusA = sliderValue(); toast("Titik A disimpan"); updateUi(); true }
+        b.btnFocusB.setOnLongClickListener { focusB = sliderValue(); toast("Titik B disimpan"); updateUi(); true }
+        b.btnFocusFar.setOnClickListener { setManualFocus(sliderValue() - 0.02f) }
+        b.btnFocusNear.setOnClickListener { setManualFocus(sliderValue() + 0.02f) }
+        b.btnFocusSpeed.setOnClickListener {
+            val speeds = listOf(0.5f, 1f, 2f, 4f, 8f)
+            s.rackSeconds = speeds[(speeds.indexOf(s.rackSeconds) + 1) % speeds.size]
+            toast("Kecepatan pindah fokus A↔B: ${fmt1(s.rackSeconds)} detik")
         }
         b.btnFocusAf.setOnClickListener {
             focusAnimator?.cancel()
-            s.focusDiopter = null
-            applyCameraSettings()
+            focusMode = FocusMode.CONTINUOUS
+            focusPoint = null
+            b.gridView.clearFocus()
+            pushShot()
             updateUi()
         }
         b.btnFocusOk.setOnClickListener { showGridPage() }
 
         // Strip bawah
-        b.btnDisp.setOnClickListener {
-            s.cleanDisplay = !s.cleanDisplay
-            updateUi()
-        }
+        b.btnDisp.setOnClickListener { s.clean = !s.clean; updateUi() }
         b.btnFiles.setOnClickListener { openGallery() }
         b.imgThumb.setOnClickListener { openLastVideo() }
-
-        // Grab + REC
         b.btnGrab.setOnClickListener { grabFrame() }
         b.btnRecord.setOnClickListener { toggleRecording() }
+        b.txtMessage.setOnClickListener { permissionLauncher.launch(requiredPermissions().toTypedArray()) }
 
-        b.txtMessage.setOnClickListener {
-            permissionLauncher.launch(requiredPermissions().toTypedArray())
+        // Viewfinder
+        b.previewView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                renderer.setPreview(st, width, height)
+            }
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                renderer.setPreviewSize(width, height)
+            }
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                renderer.setPreview(null, 0, 0)
+                return true
+            }
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
-        setupGestures()
-    }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupGestures() {
-        val scale = ScaleGestureDetector(this,
-            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                override fun onScale(detector: ScaleGestureDetector): Boolean {
-                    val cam = camera ?: return false
-                    cam.cameraControl.setZoomRatio(zoomRatio * detector.scaleFactor)
-                    return true
-                }
-            })
-
+        val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val c = caps ?: return false
+                s.zoom = (s.zoom * detector.scaleFactor).coerceIn(c.minZoom, c.maxZoom)
+                pushShot()
+                b.valLens.text = lensLabel()
+                return true
+            }
+        })
         b.previewView.setOnTouchListener { view, event ->
             scale.onTouchEvent(event)
             if (event.action == MotionEvent.ACTION_UP && !scale.isInProgress &&
-                event.eventTime - event.downTime < 250
+                event.eventTime - event.downTime < 300 && event.pointerCount == 1
             ) {
                 tapToFocus(event.x, event.y)
                 view.performClick()
@@ -349,45 +578,70 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    /** Sentuh viewfinder: fokus + kunci di titik itu (juga dari halaman Focus). */
     private fun tapToFocus(x: Float, y: Float) {
-        val cam = camera ?: return
-        if (s.focusDiopter != null) return // fokus manual aktif
-        val point = b.previewView.meteringPointFactory.createPoint(x, y)
-        val flags = if (isManualExposure() || s.aeLock) FocusMeteringAction.FLAG_AF
-        else FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-        val action = FocusMeteringAction.Builder(point, flags)
-            .setAutoCancelDuration(5, TimeUnit.SECONDS)
-            .build()
-        cam.cameraControl.startFocusAndMetering(action)
+        val c = caps ?: return
+        if (wbMeasuring) return
+        val w = b.previewView.width.toFloat()
+        val h = b.previewView.height.toFloat()
+        if (w <= 0 || h <= 0) return
+        // titik di frame penuh kamera (preview bisa ter-crop)
+        val f = format ?: return
+        val (ew, eh) = encodeSize(f)
+        val sx = ew.toFloat() / f.width
+        val sy = eh.toFloat() / f.height
+        val nx = (1f - sx) / 2f + sx * (x / w)
+        val ny = (1f - sy) / 2f + sy * (y / h)
+        focusAnimator?.cancel()
+        focusPoint = nx to ny
+        b.gridView.showFocusAt(x, y, locked = c.minFocusDiopter > 0f && !highSpeed)
+        if (c.minFocusDiopter > 0f && !highSpeed) {
+            tapLockPending = true
+            focusMode = FocusMode.LOCKED
+            controller.focusLockAt(nx, ny)
+        } else {
+            focusMode = FocusMode.CONTINUOUS
+            pushShot()
+        }
+        updateUi()
     }
 
     // ================================================================ halaman panel kanan
 
+    private fun showPage(page: View) {
+        for (p in listOf(b.pageGrid, b.pageList, b.pageFocus, b.pageWbCustom)) {
+            p.visibility = if (p == page) View.VISIBLE else View.GONE
+        }
+    }
+
     private fun showGridPage() {
         listKind = null
-        b.pageGrid.visibility = View.VISIBLE
-        b.pageList.visibility = View.GONE
-        b.pageFocus.visibility = View.GONE
+        showPage(b.pageGrid)
         updateUi()
     }
 
     private fun openList(kind: ListKind) {
-        if (caps == null && kind != ListKind.MENU) return
-        if (recording != null && kind in listOf(ListKind.RES, ListKind.FPS)) {
+        if (caps == null && kind !in listOf(ListKind.MENU, ListKind.PROJECTS)) return
+        val rec = recorder != null
+        if (rec && kind in listOf(ListKind.RES, ListKind.FPS, ListKind.PROJECT_FPS, ListKind.LENS, ListKind.ASPECT, ListKind.PROJECTS)) {
             toast("Tidak bisa diubah saat merekam")
             return
         }
-        if (kind in listOf(ListKind.ISO, ListKind.SHUTTER) && caps?.manualSensor != true) {
-            toast("Kamera ini tidak mendukung ISO/shutter manual")
-            return
+        if (kind in listOf(ListKind.ISO, ListKind.SHUTTER)) {
+            if (caps?.manualSensor != true) {
+                toast("Kamera ini tidak mendukung ISO/shutter manual"); return
+            }
+            if (highSpeed) {
+                toast("ISO/shutter manual tidak tersedia di ${s.fps} fps"); return
+            }
         }
-        if (kind == ListKind.EV && isManualExposure()) {
-            toast("EV hanya aktif saat ISO dan shutter Auto")
-            return
+        if (kind == ListKind.EV && isManual()) {
+            toast("EV hanya aktif saat ISO dan Shutter Auto"); return
         }
         listKind = kind
         b.txtListTitle.text = "‹  " + when (kind) {
-            ListKind.RES -> "Resolusi"
+            ListKind.RES -> "Resolution"
+            ListKind.PROJECT_FPS -> "Project FPS"
             ListKind.FPS -> "FPS"
             ListKind.LOOK -> "Look"
             ListKind.LENS -> "Lens"
@@ -395,16 +649,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ListKind.SHUTTER -> "Shutter"
             ListKind.WB -> "WB"
             ListKind.EV -> "EV"
+            ListKind.ASPECT -> "Aspect"
             ListKind.MENU -> "Menu"
+            ListKind.PROJECTS -> "Open project"
         }
-        b.btnListAuto.visibility = if (kind in listOf(
-                ListKind.ISO, ListKind.SHUTTER, ListKind.WB, ListKind.EV, ListKind.LOOK
-            )
-        ) View.VISIBLE else View.GONE
-
-        b.pageGrid.visibility = View.GONE
-        b.pageFocus.visibility = View.GONE
-        b.pageList.visibility = View.VISIBLE
+        b.btnListAuto.visibility = if (kind in listOf(ListKind.ISO, ListKind.SHUTTER, ListKind.WB, ListKind.EV, ListKind.ASPECT))
+            View.VISIBLE else View.GONE
+        b.btnListAuto.text = when (kind) {
+            ListKind.WB -> "Set"
+            ListKind.ASPECT -> if (s.aspectCrop) "Crop" else "Guide"
+            else -> "Auto"
+        }
+        b.wbExtras.visibility = if (kind == ListKind.WB) View.VISIBLE else View.GONE
+        if (kind == ListKind.WB) {
+            b.seekBa.progress = s.ba + 9
+            b.seekGm.progress = s.gm + 9
+            updateWbLabels()
+        }
+        showPage(b.pageList)
         refreshList(center = true)
     }
 
@@ -415,79 +677,91 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         listAdapter.selected = selected
         listAdapter.notifyDataSetChanged()
         if (center && selected >= 0) {
-            b.listView.post {
-                b.listView.setSelectionFromTop(selected, b.listView.height / 2 - dp(20))
-            }
+            b.listView.post { b.listView.setSelectionFromTop(selected, b.listView.height / 2 - dp(20)) }
         }
     }
 
+    private fun allFps(): List<Int> = fpsByFormat.values.flatten().distinct().sorted()
+
     private fun buildRows(kind: ListKind): Pair<List<Row>, Int> {
         val c = caps
-        val manual = isManualExposure()
         return when (kind) {
-            ListKind.RES -> {
-                val q = c?.qualities.orEmpty()
-                q.map { Row(qualityLabel(it)) } to q.indexOf(s.quality)
-            }
+            ListKind.RES -> formats.map { f ->
+                val max = fpsByFormat[f.key].orEmpty().maxOrNull() ?: 30
+                Row(f.label, "${f.width}×${f.height}  ≤${max}", f.key)
+            } to formats.indexOfFirst { it.key == format?.key }
+            ListKind.PROJECT_FPS -> projectFpsOptions.map { Row(fpsText(it)) } to
+                projectFpsOptions.indexOfFirst { abs(it - s.projectFps) < 0.01f }
             ListKind.FPS -> {
-                val f = c?.fpsOptions.orEmpty()
-                if (f.isEmpty()) listOf(Row("30 (otomatis)")) to 0
-                else f.map { Row("$it") } to f.indexOf(s.fps)
+                val list = allFps()
+                val cur = format
+                list.map { fps ->
+                    val here = cur != null && fpsByFormat[cur.key].orEmpty().contains(fps)
+                    val note = when {
+                        here && fps > s.projectFps * 1.2f -> "S&Q ${fmt1(fps / s.projectFps)}x"
+                        here -> null
+                        else -> c?.bestFormatFor(fps, cur?.aspect ?: 1.78f, mime())?.let { "maks ${it.label}" }
+                    }
+                    Row("$fps", note)
+                } to list.indexOf(s.fps)
             }
-            ListKind.LOOK -> {
-                val e = c?.effects.orEmpty()
-                e.map { Row(lookName(it)) } to e.indexOf(s.effect)
-            }
-            ListKind.LENS -> {
-                val presets = lensPresets()
-                val rows = presets.map { Row(zoomLabel(it)) } + Row(
-                    if (lensFacing == CameraSelector.LENS_FACING_BACK) "Kamera depan"
-                    else "Kamera belakang"
-                )
-                val sel = presets.indexOfFirst { abs(it - zoomRatio) < 0.05f }
-                rows to sel
+            ListKind.LOOK -> Looks.names.map { Row(it) } to Looks.names.indexOf(s.look)
+            ListKind.LENS -> lensChoices.map { Row(it.label) } to lensChoices.indexOfFirst {
+                it.lens.id == lens?.id && abs(it.zoom - s.zoom) < 0.05f
             }
             ListKind.ISO -> {
                 val o = isoOptions()
-                val sel = if (manual) o.indices.minByOrNull { abs(o[it] - effectiveIso()) } ?: -1
-                else -1
-                o.map { Row("$it") } to sel
+                o.map { Row("$it") } to (if (!s.isoAuto) o.indices.minByOrNull { abs(o[it] - s.iso) } ?: -1 else -1)
             }
             ListKind.SHUTTER -> {
-                val o = shutterOptions()
-                val sel = if (manual) {
-                    o.indices.minByOrNull { abs(o[it] - effectiveShutter()) } ?: -1
-                } else -1
-                o.map { Row(shutterLabel(it)) } to sel
+                val o = angleOptions()
+                o.map { Row(shutterLabel(it)) } to
+                    (if (!s.shutterAuto) o.indices.minByOrNull { abs(o[it] - s.shutterAngle) } ?: -1 else -1)
             }
             ListKind.WB -> {
-                val m = c?.awbModes.orEmpty()
-                m.map { Row(awbName(it)) } to m.indexOf(s.awbMode)
+                val modes = wbModes()
+                val rows = modes.map { Row(awbName(it)) } + Row("Custom")
+                val sel = if (s.awbCustom) rows.size - 1 else modes.indexOf(s.awbMode)
+                rows to sel
             }
             ListKind.EV -> {
-                if (c == null) return emptyList<Row>() to -1
-                val rows = (c.evRange.lower..c.evRange.upper).map {
+                if (c == null || c.evStep <= 0f) return emptyList<Row>() to -1
+                (c.evRange.lower..c.evRange.upper).map {
                     Row(String.format(Locale.US, "%+.1f", it * c.evStep))
-                }
-                rows to (s.evIndex - c.evRange.lower)
+                } to (s.evSteps - c.evRange.lower)
             }
+            ListKind.ASPECT -> aspectOptions.map { Row(it.second) } to
+                aspectOptions.indexOfFirst { abs(it.first - s.aspect) < 0.005f }
             ListKind.MENU -> menuRows() to -1
+            ListKind.PROJECTS -> {
+                val rows = listOf(Row("+  New project", key = "+new")) +
+                    s.projects.sortedDescending().map { Row(it, key = it) }
+                rows to rows.indexOfFirst { it.key == s.project }
+            }
         }
     }
 
     private fun menuRows(): List<Row> {
         val c = caps
         val list = mutableListOf<Row>()
-        if (c?.hasStabilization == true) list += Row("Stabilisasi", onOff(s.stabilization))
-        list += Row("Garis grid", onOff(s.showGrid))
-        list += Row("Frame 2.39:1", onOff(s.showFrame))
-        list += Row("Waterpass", onOff(s.showLevel))
-        list += Row("Histogram", onOff(s.showHistogram))
-        if (c?.hasFlash == true) list += Row("Senter", onOff(s.torch))
-        list += Row("Kunci AE", onOff(s.aeLock))
-        list += Row("Kunci AWB", onOff(s.awbLock))
-        list += Row("Reset semua ke Auto", "›")
-        list += Row("Versi aplikasi", appVersion())
+        list += Row("Open project", "›", "project")
+        list += Row("Cinema Library", "›", "library")
+        list += Row("Stabiliser", onOff(s.stabiliser), "stab")
+        list += Row("Metered manual", onOff(s.meteredManual), "metered")
+        list += Row("Frame lines", onOff(s.frameLines), "frame")
+        list += Row("Grid lines", onOff(s.gridLines), "grid")
+        list += Row("Aspect mode", if (s.aspectCrop) "Crop" else "Guide", "aspectMode")
+        list += Row("Level", onOff(s.level), "level")
+        list += Row("Histogram", onOff(s.histogram), "hist")
+        list += Row("Peaking", onOff(s.peaking), "peaking")
+        list += Row("Zebra", onOff(s.zebra), "zebra")
+        if (CameraCatalog.hasEncoder(CameraCatalog.MIME_HEVC)) list += Row("Codec", if (s.hevc) "H.265" else "H.264", "codec")
+        list += Row("Mic gain", "+${s.micGain} dB", "mic")
+        if (c?.hasFlash == true) list += Row("Torch", onOff(s.torch), "torch")
+        list += Row("AE lock", onOff(s.aeLock), "aeLock")
+        list += Row("Putar gambar 180°", onOff(s.rotate180), "rot")
+        list += Row("Reset ke Auto", "›", "reset")
+        list += Row("Versi", appVersion(), "version")
         return list
     }
 
@@ -495,449 +769,435 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val c = caps
         when (listKind) {
             ListKind.RES -> {
-                val q = c?.qualities?.getOrNull(position) ?: return
-                if (q != s.quality) {
-                    s.quality = q
-                    bindCamera()
+                val f = formats.getOrNull(position) ?: return
+                if (f.key != format?.key) {
+                    s.formatKey = f.key
+                    val fl = fpsByFormat[f.key].orEmpty()
+                    if (s.fps !in fl) {
+                        val nf = fl.filter { it <= s.fps }.maxOrNull() ?: fl.firstOrNull() ?: 30
+                        toast("${f.label} maksimal ${fl.maxOrNull() ?: 30} fps — FPS jadi $nf")
+                        s.fps = nf
+                    }
+                    openCamera()
+                }
+            }
+            ListKind.PROJECT_FPS -> {
+                val pf = projectFpsOptions.getOrNull(position) ?: return
+                s.projectFps = pf
+                // FPS rekam ikut project kecuali sedang slow motion
+                val want = pf.roundToInt()
+                val fl = format?.let { fpsByFormat[it.key] }.orEmpty()
+                if (s.fps <= 60 && want in fl && want != s.fps) {
+                    s.fps = want
+                    openCamera()
                 }
             }
             ListKind.FPS -> {
-                val f = c?.fpsOptions?.getOrNull(position) ?: return
-                if (f != s.fps) {
-                    s.fps = f
-                    // Shutter tidak boleh lebih lambat dari 1 frame
-                    s.shutterNs?.let { if (it > 1_000_000_000L / s.fps) s.shutterNs = null }
-                    bindCamera()
-                }
+                val fps = allFps().getOrNull(position) ?: return
+                selectFps(fps)
+            }
+            ListKind.LOOK -> {
+                s.look = Looks.names.getOrNull(position) ?: return
+                renderer.look = Looks.of(s.look)
             }
             ListKind.LENS -> {
-                val presets = lensPresets()
-                if (position < presets.size) {
-                    camera?.cameraControl?.setZoomRatio(presets[position])
+                val ch = lensChoices.getOrNull(position) ?: return
+                val changed = ch.lens.id != lens?.id
+                s.zoom = ch.zoom
+                if (changed) {
+                    s.lensId = ch.lens.id
+                    resetFocus()
+                    s.awbCustom = false
+                    s.torch = false
+                    openCamera()
+                } else pushShot()
+            }
+            ListKind.ISO -> isoOptions().getOrNull(position)?.let { s.iso = it; s.isoAuto = false }
+            ListKind.SHUTTER -> angleOptions().getOrNull(position)?.let { s.shutterAngle = it; s.shutterAuto = false }
+            ListKind.WB -> {
+                val modes = wbModes()
+                if (position < modes.size) {
+                    s.awbMode = modes[position]; s.awbCustom = false
                 } else {
-                    switchCamera()
-                    showGridPage()
-                    return
+                    openWbCustom(); return
                 }
             }
-            ListKind.ISO -> isoOptions().getOrNull(position)?.let { s.iso = it }
-            ListKind.SHUTTER -> shutterOptions().getOrNull(position)?.let { s.shutterNs = it }
-            ListKind.WB -> c?.awbModes?.getOrNull(position)?.let { s.awbMode = it }
-            ListKind.LOOK -> c?.effects?.getOrNull(position)?.let { s.effect = it }
-            ListKind.EV -> if (c != null) s.evIndex = c.evRange.lower + position
-            ListKind.MENU -> {
-                onMenuPick(menuRows().getOrNull(position)?.label ?: return)
+            ListKind.EV -> if (c != null) s.evSteps = c.evRange.lower + position
+            ListKind.ASPECT -> {
+                s.aspect = aspectOptions.getOrNull(position)?.first ?: return
+                applyCrop()
+            }
+            ListKind.MENU -> { onMenuPick(menuRows().getOrNull(position)?.key ?: return); return }
+            ListKind.PROJECTS -> {
+                val key = buildRows(ListKind.PROJECTS).first.getOrNull(position)?.key ?: return
+                s.project = if (key == "+new") Settings.newProjectName() else key
+                s.projects.add(s.project)
+                s.save()
+                lastVideo = null
+                b.imgThumb.setImageDrawable(null)
+                loadLatestClip()
+                showGridPage()
+                return
             }
             null -> return
         }
-        applyCameraSettings()
+        pushShot()
         updateUi()
         refreshList(center = false)
     }
 
-    private fun onMenuPick(label: String) {
-        when (label) {
-            "Stabilisasi" -> s.stabilization = !s.stabilization
-            "Garis grid" -> s.showGrid = !s.showGrid
-            "Frame 2.39:1" -> s.showFrame = !s.showFrame
-            "Waterpass" -> s.showLevel = !s.showLevel
-            "Histogram" -> if (recording == null) {
-                s.showHistogram = !s.showHistogram
-                bindCamera()
+    /** Pilih fps; jika resolusi sekarang tidak sanggup, otomatis ke resolusi maksimal yang sanggup. */
+    private fun selectFps(fps: Int) {
+        val c = caps ?: return
+        val cur = format ?: return
+        if (fpsByFormat[cur.key].orEmpty().contains(fps)) {
+            if (fps != s.fps) {
+                s.fps = fps
+                openCamera()
             }
-            "Senter" -> {
-                s.torch = !s.torch
-                camera?.cameraControl?.enableTorch(s.torch)
-            }
-            "Kunci AE" -> s.aeLock = !s.aeLock
-            "Kunci AWB" -> s.awbLock = !s.awbLock
-            "Reset semua ke Auto" -> resetAll()
+            return
         }
+        val best = c.bestFormatFor(fps, cur.aspect, mime())
+        if (best == null) {
+            toast("$fps fps tidak didukung kamera ini")
+            return
+        }
+        s.fps = fps
+        s.formatKey = best.key
+        toast("$fps fps maksimal ${best.label} di HP ini — resolusi otomatis ke ${best.label}")
+        openCamera()
     }
 
-    private fun onListAuto() {
-        when (listKind) {
-            ListKind.ISO, ListKind.SHUTTER -> {
-                s.iso = null
-                s.shutterNs = null
+    private fun onMenuPick(key: String) {
+        when (key) {
+            "project" -> { openList(ListKind.PROJECTS); return }
+            "library" -> openGallery()
+            "stab" -> { s.stabiliser = !s.stabiliser; pushShot() }
+            "metered" -> s.meteredManual = !s.meteredManual
+            "frame" -> s.frameLines = !s.frameLines
+            "grid" -> s.gridLines = !s.gridLines
+            "aspectMode" -> {
+                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+                s.aspectCrop = !s.aspectCrop
+                applyCrop()
             }
-            ListKind.WB -> s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
-            ListKind.EV -> s.evIndex = 0
-            ListKind.LOOK -> s.effect = CaptureRequest.CONTROL_EFFECT_MODE_OFF
+            "level" -> s.level = !s.level
+            "hist" -> s.histogram = !s.histogram
+            "peaking" -> { s.peaking = !s.peaking; renderer.peaking = s.peaking }
+            "zebra" -> { s.zebra = !s.zebra; renderer.zebra = s.zebra }
+            "codec" -> {
+                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+                s.hevc = !s.hevc
+                openCamera()
+            }
+            "mic" -> {
+                s.micGain = when (s.micGain) { 0 -> 6; 6 -> 12; else -> 0 }
+                audio.gainDb = s.micGain
+            }
+            "torch" -> { s.torch = !s.torch; pushShot() }
+            "aeLock" -> { s.aeLock = !s.aeLock; pushShot() }
+            "rot" -> { s.rotate180 = !s.rotate180; applyRotation() }
+            "reset" -> resetAll()
+        }
+        s.save()
+        updateUi()
+        refreshList(center = false)
+    }
+
+    private fun onListHeaderButton() {
+        when (listKind) {
+            ListKind.ISO -> s.isoAuto = true
+            ListKind.SHUTTER -> s.shutterAuto = true
+            ListKind.EV -> s.evSteps = 0
+            ListKind.WB -> { openWbCustom(); return }
+            ListKind.ASPECT -> {
+                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+                s.aspectCrop = !s.aspectCrop
+                b.btnListAuto.text = if (s.aspectCrop) "Crop" else "Guide"
+                toast(if (s.aspectCrop) "Crop: video direkam dengan rasio ini" else "Guide: hanya garis bantu, video tetap penuh")
+                applyCrop()
+            }
             else -> return
         }
-        camera?.cameraControl?.cancelFocusAndMetering()
-        applyCameraSettings()
+        pushShot()
         updateUi()
         refreshList(center = true)
     }
 
+    // ---------------------------------------------------------------- WB
+
+    private fun wbModes(): List<Int> {
+        val order = listOf(
+            CaptureRequest.CONTROL_AWB_MODE_AUTO,
+            CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_SHADE,
+            CaptureRequest.CONTROL_AWB_MODE_TWILIGHT,
+        )
+        val avail = caps?.awbModes.orEmpty()
+        return order.filter { it in avail }.ifEmpty { listOf(CaptureRequest.CONTROL_AWB_MODE_AUTO) }
+    }
+
+    private fun openWbCustom() {
+        wbBefore = s.awbMode to s.awbCustom
+        wbMeasuring = true
+        s.awbCustom = false
+        pushShot()
+        showPage(b.pageWbCustom)
+        b.gridView.showWbBox = true
+    }
+
+    private fun setWbCustom() {
+        wbMeasuring = false
+        s.awbCustom = true
+        b.gridView.showWbBox = false
+        pushShot()
+        toast("WB custom disimpan")
+        openList(ListKind.WB)
+    }
+
+    private fun cancelWbCustom() {
+        wbMeasuring = false
+        b.gridView.showWbBox = false
+        wbBefore?.let { (m, c) -> s.awbMode = m; s.awbCustom = c }
+        pushShot()
+    }
+
+    private fun applyWbTint() {
+        val ba = s.ba * 0.025f
+        val gm = s.gm * 0.025f
+        renderer.wbGain = floatArrayOf((1f + ba) * (1f + gm / 2f), 1f - gm, (1f - ba) * (1f + gm / 2f))
+    }
+
+    private fun updateWbLabels() {
+        b.txtBa.text = "B/A   " + when {
+            s.ba > 0 -> "A${s.ba}"; s.ba < 0 -> "B${-s.ba}"; else -> "0"
+        }
+        b.txtGm.text = "G/M   " + when {
+            s.gm > 0 -> "M${s.gm}"; s.gm < 0 -> "G${-s.gm}"; else -> "0"
+        }
+    }
+
+    // ---------------------------------------------------------------- fokus
+
     private fun openFocusPage() {
         val c = caps ?: return
         if (c.minFocusDiopter <= 0f) {
-            toast("Lensa ini fokus tetap (tidak bisa fokus manual)")
-            return
+            toast("Lensa ini fokus tetap (tidak bisa fokus manual)"); return
         }
-        b.seekFocus.progress = ((s.focusDiopter ?: 0f) / c.minFocusDiopter * 1000).roundToInt()
-        b.pageGrid.visibility = View.GONE
-        b.pageList.visibility = View.GONE
-        b.pageFocus.visibility = View.VISIBLE
+        if (highSpeed) {
+            toast("Fokus manual tidak tersedia di ${s.fps} fps — ketuk layar untuk fokus"); return
+        }
+        showPage(b.pageFocus)
         updateUi()
     }
 
-    /** Pindah fokus halus ke titik A/B (focus pull). */
-    private fun rackFocusTo(target: Float?, name: String) {
+    private fun sliderValue(): Float {
+        val c = caps ?: return 0f
+        if (c.minFocusDiopter <= 0f) return 0f
+        val d = if (focusMode == FocusMode.MANUAL) focusDiopter else controller.lastFocusDiopter() ?: focusDiopter
+        return (d / c.minFocusDiopter).coerceIn(0f, 1f)
+    }
+
+    private fun setManualFocus(v: Float) {
         val c = caps ?: return
-        if (target == null) {
-            toast("Tahan tombol $name untuk menyimpan titik fokus")
-            return
-        }
         focusAnimator?.cancel()
-        val from = s.focusDiopter ?: 0f
+        focusMode = FocusMode.MANUAL
+        focusDiopter = v.coerceIn(0f, 1f) * c.minFocusDiopter
+        b.gridView.clearFocus()
+        pushShot()
+        updateUi()
+    }
+
+    private fun onFocusMark(isA: Boolean) {
+        val mark = if (isA) focusA else focusB
+        if (mark == null) {
+            val v = sliderValue()
+            if (isA) focusA = v else focusB = v
+            toast("Titik ${if (isA) "A" else "B"} disimpan (tahan untuk ganti)")
+            updateUi()
+        } else rackFocusTo(mark)
+    }
+
+    /** Pindah fokus halus ke titik A/B (focus pull). */
+    private fun rackFocusTo(target: Float) {
+        val c = caps ?: return
+        focusAnimator?.cancel()
+        val from = sliderValue()
+        focusMode = FocusMode.MANUAL
         var lastApply = 0L
         focusAnimator = ValueAnimator.ofFloat(from, target).apply {
-            duration = 1200
+            duration = (s.rackSeconds * 1000).toLong()
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { anim ->
                 val v = anim.animatedValue as Float
-                s.focusDiopter = v
-                b.seekFocus.progress = (v / c.minFocusDiopter * 1000).roundToInt()
-                b.txtFocusValue.text = focusLabel(v)
+                focusDiopter = v * c.minFocusDiopter
+                b.focusSlider.value = v
+                b.txtFocusValue.text = focusLabel(focusDiopter)
                 val now = System.currentTimeMillis()
                 if (now - lastApply > 33 || anim.animatedFraction >= 1f) {
                     lastApply = now
-                    applyCameraSettings()
+                    pushShot()
                 }
             }
             start()
         }
-        handler.postDelayed({ updateUi() }, 1250)
+    }
+
+    private fun resetFocus() {
+        focusAnimator?.cancel()
+        focusMode = FocusMode.CONTINUOUS
+        focusPoint = null
+        focusA = null
+        focusB = null
+        b.gridView.clearFocus()
     }
 
     private fun resetAll() {
-        s.iso = null
-        s.shutterNs = null
-        s.focusDiopter = null
-        s.evIndex = 0
+        s.isoAuto = true
+        s.shutterAuto = true
+        s.evSteps = 0
         s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+        s.awbCustom = false
+        s.ba = 0
+        s.gm = 0
         s.aeLock = false
-        s.awbLock = false
-        s.effect = CaptureRequest.CONTROL_EFFECT_MODE_OFF
-        camera?.cameraControl?.setZoomRatio(1f)
-        camera?.cameraControl?.cancelFocusAndMetering()
-    }
-
-    // ================================================================ camera
-
-    private fun startCamera() {
-        val future = ProcessCameraProvider.getInstance(this)
-        future.addListener({
-            provider = future.get()
-            bindCamera()
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun bindCamera() {
-        val p = provider ?: return
-        var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-        var info = selector.filter(p.availableCameraInfos).firstOrNull()
-        if (info == null && lensFacing == CameraSelector.LENS_FACING_FRONT) {
-            toast("Kamera depan tidak tersedia")
-            lensFacing = CameraSelector.LENS_FACING_BACK
-            selector = CameraSelector.DEFAULT_BACK_CAMERA
-            info = selector.filter(p.availableCameraInfos).firstOrNull()
-        }
-        if (info == null) {
-            // HP tanpa kamera belakang (mis. tablet): pakai kamera apa saja
-            info = p.availableCameraInfos.firstOrNull()
-            if (info == null) {
-                toast("Kamera tidak ditemukan")
-                return
-            }
-            selector = info.cameraSelector
-        }
-
-        val c = CameraCaps(info)
-        caps = c
-        if (c.qualities.isNotEmpty() && s.quality !in c.qualities) {
-            s.quality = if (Quality.FHD in c.qualities) Quality.FHD else c.qualities.first()
-        }
-        if (c.fpsOptions.isNotEmpty() && s.fps !in c.fpsOptions) {
-            s.fps = if (30 in c.fpsOptions) 30 else c.fpsOptions.first()
-        }
-
-        val ratio = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-            .build()
-        val previewBuilder = Preview.Builder().setResolutionSelector(ratio)
-        applyFps(previewBuilder)
-        val preview = previewBuilder.build()
-        preview.setSurfaceProvider(b.previewView.surfaceProvider)
-
-        val recorder = Recorder.Builder()
-            .setQualitySelector(
-                QualitySelector.from(s.quality, FallbackStrategy.lowerQualityOrHigherThan(s.quality))
-            )
-            .build()
-        val videoBuilder = VideoCapture.Builder(recorder)
-        applyFps(videoBuilder)
-        val vc = videoBuilder.build()
-        vc.targetRotation = b.previewView.display?.rotation ?: Surface.ROTATION_90
-        videoCapture = vc
-
-        val analysis = if (s.showHistogram) {
-            ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
-                .also { a ->
-                    a.setAnalyzer(analysisExecutor, LumaAnalyzer { hist ->
-                        b.histogram.post { b.histogram.setData(hist) }
-                    })
-                }
-        } else null
-
-        p.unbindAll()
-        camera = try {
-            if (analysis != null) p.bindToLifecycle(this, selector, preview, vc, analysis)
-            else p.bindToLifecycle(this, selector, preview, vc)
-        } catch (e: Exception) {
-            // Sebagian HP tidak sanggup 3 stream sekaligus: matikan histogram dan coba lagi
-            try {
-                p.unbindAll()
-                s.showHistogram = false
-                p.bindToLifecycle(this, selector, preview, vc)
-            } catch (e2: Exception) {
-                toast("Gagal membuka kamera: ${e2.message}")
-                null
-            }
-        }
-
-        camera?.let { cam ->
-            cam.cameraControl.enableTorch(s.torch && c.hasFlash)
-            cam.cameraInfo.zoomState.removeObservers(this)
-            cam.cameraInfo.zoomState.observe(this) { z ->
-                zoomRatio = z.zoomRatio
-                minZoom = z.minZoomRatio
-                maxZoom = z.maxZoomRatio
-                b.valLens.text = lensLabel()
-                if (listKind == ListKind.LENS) refreshList(center = false)
-            }
-        }
-        applyCameraSettings()
-        updateUi()
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun <T> applyFps(builder: ExtendableBuilder<T>) {
-        if (caps?.fpsOptions?.contains(s.fps) == true) {
-            Camera2Interop.Extender(builder).setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(s.fps, s.fps)
-            )
-        }
-    }
-
-    /** Menerapkan ISO, shutter, WB, fokus, EV, stabilisasi dan kunci AE/AWB. */
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyCameraSettings() {
-        val cam = camera ?: return
-        val c = caps ?: return
-        val options = CaptureRequestOptions.Builder()
-
-        if (c.fpsOptions.contains(s.fps)) {
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(s.fps, s.fps)
-            )
-        }
-        if (isManualExposure()) {
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF
-            )
-            options.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, effectiveIso())
-            options.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, effectiveShutter())
-            options.setCaptureRequestOption(
-                CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / s.fps
-            )
-        } else if (s.aeLock) {
-            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
-        }
-
-        options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, s.awbMode)
-        if (s.awbLock) options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-
-        if (s.effect in c.effects) {
-            options.setCaptureRequestOption(CaptureRequest.CONTROL_EFFECT_MODE, s.effect)
-        }
-        if (c.hasStabilization) {
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (s.stabilization) CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-            )
-        }
-
-        val focus = s.focusDiopter
-        if (focus != null && c.minFocusDiopter > 0f) {
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF
-            )
-            options.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
-        }
-
-        Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options.build())
-        if (!isManualExposure() && c.evRange.upper > c.evRange.lower) {
-            cam.cameraControl.setExposureCompensationIndex(s.evIndex)
-        }
-    }
-
-    private fun switchCamera() {
-        if (recording != null) {
-            toast("Tidak bisa ganti kamera saat merekam")
-            return
-        }
-        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
-            CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-        // Rentang ISO/shutter berbeda per kamera, jadi kembali ke otomatis
-        s.iso = null
-        s.shutterNs = null
-        s.focusDiopter = null
-        s.evIndex = 0
-        s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+        s.look = "Standar"
+        s.zoom = 1f
         s.torch = false
-        s.aeLock = false
-        s.awbLock = false
-        s.effect = CaptureRequest.CONTROL_EFFECT_MODE_OFF
-        focusA = null
-        focusB = null
-        bindCamera()
+        renderer.look = Looks.of(s.look)
+        applyWbTint()
+        resetFocus()
+        pushShot()
     }
 
-    // ================================================================ manual values
-
-    private fun isManualExposure(): Boolean =
-        caps?.manualSensor == true && (s.iso != null || s.shutterNs != null)
-
-    private fun effectiveIso(): Int {
-        val range = caps?.isoRange ?: return 400
-        return range.clamp(s.iso ?: 400)
-    }
-
-    /** Default shutter mengikuti aturan 180°: 1 / (2 × fps). */
-    private fun effectiveShutter(): Long {
-        val default = 1_000_000_000L / (2 * s.fps)
-        val range = caps?.exposureRange ?: return default
-        return range.clamp(s.shutterNs ?: default)
-    }
+    // ================================================================ nilai
 
     private fun isoOptions(): List<Int> {
-        val range = caps?.isoRange ?: return emptyList()
-        return isoStops.filter { range.contains(it) }
+        val r = caps?.isoRange ?: return emptyList()
+        return isoStops.filter { r.contains(it) }
     }
 
-    private fun shutterOptions(): List<Long> {
-        val range = caps?.exposureRange ?: return emptyList()
-        return shutterDenoms.filter { it >= s.fps }
-            .map { 1_000_000_000L / it }
-            .filter { range.contains(it) }
-            .sortedDescending() // sudut besar (180°) di atas, seperti kamera sinema
+    private fun angleOptions(): List<Float> {
+        val r = caps?.exposureRange ?: return emptyList()
+        return shutterAngles.filter {
+            val ns = (it / 360.0 / s.fps * 1e9).toLong()
+            ns in r.lower..r.upper
+        }
     }
 
-    private fun lensPresets(): List<Float> {
-        val list = zoomPresets.filter { it >= minZoom - 0.01f && it <= maxZoom + 0.01f }
-        return list.ifEmpty { listOf(1f) }
+    private fun shutterLabel(angle: Float): String {
+        val denom = (s.fps * 360f / angle).roundToInt()
+        return String.format(Locale.US, "%.1f  (1/%d)", angle, denom)
     }
 
-    // ================================================================ recording
+    private fun fpsText(f: Float) =
+        if (abs(f - f.roundToInt()) < 0.001f) "${f.roundToInt()}" else String.format(Locale.US, "%.2f", f)
 
-    @SuppressLint("MissingPermission")
+    private fun fmt1(v: Float) =
+        if (abs(v - v.roundToInt()) < 0.05f) "${v.roundToInt()}" else String.format(Locale.US, "%.1f", v)
+
+    // ================================================================ rekam
+
     private fun toggleRecording() {
-        val vc = videoCapture ?: return
-        recording?.let {
-            it.stop()
+        if (stopping) return
+        if (recorder != null) stopRecording(blocking = false) else startRecording()
+    }
+
+    private fun startRecording() {
+        val f = format ?: return
+        val l = lens ?: return
+        if (!cameraReady) {
+            toast("Kamera belum siap"); return
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P && !has(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+            permissionLauncher.launch(requiredPermissions().toTypedArray()); return
+        }
+        val (w, h) = encodeSize(f)
+        val cfg = RecordConfig(
+            width = w, height = h,
+            captureFps = s.fps,
+            projectFps = s.projectFps,
+            mime = mime(),
+            withAudio = audio.isRunning,
+            folder = s.project,
+            fileName = String.format(Locale.US, "%s_C%03d", s.project, clipNumber),
+            cameraRealtimeClock = caps?.timestampRealtime == true,
+        )
+        val r = Recorder(this, cfg)
+        try {
+            r.prepare(audio.sampleRate, audio.channels)
+            r.start()
+            renderer.setEncoder(r.inputSurface, w, h) { ts -> r.ptsForCameraTimestamp(ts) }
+            if (r.slowFactor == 1f && audio.isRunning) audio.sink = AudioEngine.PcmSink { d, n, pts -> r.onPcm(d, n, pts) }
+        } catch (e: Exception) {
+            renderer.setEncoder(null, 0, 0, null)
+            audio.sink = null
+            try { r.stop() } catch (x: Exception) {}
+            toast("Gagal mulai rekam: ${e.message}")
             return
         }
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-            !has(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        ) {
-            permissionLauncher.launch(requiredPermissions().toTypedArray())
-            return
-        }
-
-        val name = String.format(Locale.US, "CVP_%03d_", clipNumber) +
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CinemaVideoPro")
-            }
-        }
-        val output = MediaStoreOutputOptions.Builder(
-            contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
-
-        var pending = vc.output.prepareRecording(this, output)
-        if (has(Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
-
-        recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
-            when (event) {
-                is VideoRecordEvent.Start -> updateUi()
-                is VideoRecordEvent.Status -> {
-                    val stats = event.recordingStats
-                    b.txtTimecode.text = timecode(stats.recordedDurationNanos)
-                    b.audioMeter.setAmplitude(stats.audioStats.audioAmplitude)
-                }
-                is VideoRecordEvent.Finalize -> {
-                    recording = null
-                    b.audioMeter.reset()
-                    b.txtTimecode.text = "00:00:00:00"
-                    if (event.hasError()) {
-                        toast("Rekaman gagal (kode ${event.error})")
-                    } else {
-                        toast("Tersimpan di Movies/CinemaVideoPro")
-                        clipNumber++
-                        showThumbnail(event.outputResults.outputUri)
-                    }
-                    updateUi()
-                }
-            }
-        }
+        recorder = r
+        if (r.slowFactor > 1f) toast("S&Q: slow motion ${fmt1(r.slowFactor)}x (tanpa audio)")
         updateUi()
     }
 
-    /** Timecode HH:MM:SS:FF sesuai frame rate. */
-    private fun timecode(nanos: Long): String {
-        val totalSec = TimeUnit.NANOSECONDS.toSeconds(nanos)
-        val frames = ((nanos % 1_000_000_000L) * s.fps / 1_000_000_000L).toInt()
-        return String.format(
-            Locale.US, "%02d:%02d:%02d:%02d",
-            totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60, frames
-        )
+    private fun stopRecording(blocking: Boolean) {
+        val r = recorder ?: return
+        stopping = true
+        renderer.setEncoder(null, 0, 0, null)
+        audio.sink = null
+        val finish = {
+            val ok = r.stop()
+            handler.post {
+                recorder = null
+                stopping = false
+                b.txtTimecode.text = "00:00:00:00"
+                if (ok) {
+                    toast("Tersimpan: Movies/CinemaVideoPro/${s.project}")
+                    clipNumber++
+                    r.outputUri?.let { showThumbnail(it) }
+                } else toast("Rekaman gagal disimpan")
+                updateUi()
+            }
+        }
+        if (blocking) {
+            finish()
+            recorder = null
+            stopping = false
+        } else io.execute { finish() }
+        updateUi()
     }
 
-    // ================================================================ Grab (simpan frame)
+    /** Timecode HH:MM:SS:FF mengikuti Project FPS. */
+    private fun timecode(nanos: Long): String {
+        val base = s.projectFps.roundToInt().coerceAtLeast(1)
+        val totalFrames = nanos * base / 1_000_000_000L
+        val ff = totalFrames % base
+        val sec = totalFrames / base
+        return String.format(Locale.US, "%02d:%02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60, ff)
+    }
+
+    // ================================================================ Grab
 
     private fun grabFrame() {
-        val bitmap = b.previewView.bitmap ?: run {
-            toast("Preview belum siap")
-            return
-        }
-        ioExecutor.execute {
+        val bitmap = b.previewView.bitmap ?: run { toast("Preview belum siap"); return }
+        io.execute {
             val ok = try {
-                val name = "CVP_GRAB_" +
-                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                val name = "${s.project}_GRAB_" + SimpleDateFormat("HHmmss", Locale.US).format(Date())
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CinemaVideoPro")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CinemaVideoPro")
                     }
                 }
-                val uri = contentResolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-                ) ?: throw IllegalStateException("insert gagal")
-                contentResolver.openOutputStream(uri)?.use {
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)
-                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("insert gagal")
+                contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                 true
             } catch (e: Exception) {
                 false
@@ -949,7 +1209,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     // ================================================================ file & thumbnail
 
     private fun loadLatestClip() {
-        ioExecutor.execute {
+        val project = s.project
+        io.execute {
             var uri: Uri? = null
             var count = 0
             try {
@@ -957,7 +1218,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Video.Media._ID),
                     "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?",
-                    arrayOf("CVP_%"),
+                    arrayOf("${project}_C%"),
                     "${MediaStore.Video.Media.DATE_ADDED} DESC"
                 )?.use { cursor ->
                     count = cursor.count
@@ -966,7 +1227,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     )
                 }
             } catch (e: Exception) {
-                // tanpa izin baca: abaikan
             }
             handler.post {
                 clipNumber = count + 1
@@ -977,9 +1237,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun showThumbnail(uri: Uri) {
-        if (uri == Uri.EMPTY) return
         lastVideo = uri
-        ioExecutor.execute {
+        io.execute {
             val bitmap: Bitmap? = try {
                 val retriever = MediaMetadataRetriever()
                 try {
@@ -996,18 +1255,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun openLastVideo() {
-        val uri = lastVideo ?: run {
-            toast("Belum ada klip")
-            return
-        }
+        val uri = lastVideo ?: run { toast("Belum ada klip"); return }
         try {
-            startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "video/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            )
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (e: ActivityNotFoundException) {
             toast("Tidak ada aplikasi pemutar video")
+        } catch (e: Exception) {
+            toast("Tidak bisa membuka klip")
         }
     }
 
@@ -1022,40 +1277,37 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // ================================================================ level sensor
+    // ================================================================ sensor level
 
     override fun onSensorChanged(event: SensorEvent) {
-        val rotationDeg = when (displayRotation()) {
+        @Suppress("DEPRECATION")
+        val rotationDeg = when (windowManager.defaultDisplay.rotation) {
             Surface.ROTATION_90 -> 90f
             Surface.ROTATION_180 -> 180f
             Surface.ROTATION_270 -> 270f
             else -> 0f
         }
-        var tilt = Math.toDegrees(
-            atan2(event.values[0].toDouble(), event.values[1].toDouble())
-        ).toFloat() - rotationDeg
+        var tilt = Math.toDegrees(atan2(event.values[0].toDouble(), event.values[1].toDouble())).toFloat() - rotationDeg
         while (tilt > 180f) tilt -= 360f
         while (tilt < -180f) tilt += 360f
         smoothTilt += 0.15f * (tilt - smoothTilt)
         b.levelMini.setTilt(smoothTilt)
-        if (s.showLevel) b.levelView.setTilt(smoothTilt)
+        if (s.level) b.levelView.setTilt(smoothTilt)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    @Suppress("DEPRECATION")
-    private fun displayRotation(): Int = windowManager.defaultDisplay.rotation
-
-    // ================================================================ UI state
+    // ================================================================ tampilan
 
     private fun updateInfoStrip() {
-        b.infoMode.text = "Off"
-        b.infoFormat.text = "H.264"
+        b.infoMode.text = if (highSpeed || (recorder?.slowFactor ?: 1f) > 1f || s.fps > s.projectFps * 1.2f) "S&Q" else "SDR"
+        b.infoFormat.text = if (s.hevc) "H.265" else "H.264"
         val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
         val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         b.infoBattery.text = if (level in 0..100) "$level %" else "—"
         b.infoMem.text = try {
-            val path = getExternalFilesDir(null)?.path ?: filesDir.path
+            @Suppress("DEPRECATION")
+            val path = Environment.getExternalStorageDirectory().path
             String.format(Locale.US, "%.1f GB", StatFs(path).availableBytes / 1e9)
         } catch (e: Exception) {
             "—"
@@ -1064,104 +1316,107 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun updateUi() {
         val c = caps
-        val rec = recording != null
-        val manual = isManualExposure()
+        val rec = recorder != null
+        val manual = isManual()
+        val f = format
 
-        // Grid parameter
-        b.valRes.text = qualityLabel(s.quality)
-        b.valProjectFps.text = "${s.fps}"
+        b.txtProject.text = s.project
+        b.valRes.text = f?.let {
+            val (w, h) = encodeSize(it)
+            if (w != it.width || h != it.height) "${it.label}*" else it.label
+        } ?: "—"
+        b.valProjectFps.text = fpsText(s.projectFps)
         b.valFps.text = "${s.fps}"
-        b.valLook.text = lookName(s.effect)
+        b.valLook.text = s.look
         b.valLens.text = lensLabel()
-        b.valIso.text = if (manual) "${effectiveIso()}" else "Auto"
-        b.valShutter.text = if (manual) shutterAngle(effectiveShutter()).removeSuffix("°") else "Auto"
-        b.valWb.text = awbShort(s.awbMode)
-        b.valFocus.text = s.focusDiopter?.let { focusLabel(it) } ?: "Auto"
+        b.valIso.text = if (!s.isoAuto && manual) "${s.iso}" else "Auto"
+        b.valShutter.text = if (!s.shutterAuto && manual) String.format(Locale.US, "%.1f", s.shutterAngle) else "Auto"
+        b.valWb.text = if (s.awbCustom) "Custom" else awbShort(s.awbMode)
+        b.valFocus.text = when (focusMode) {
+            FocusMode.MANUAL -> focusLabel(focusDiopter)
+            FocusMode.LOCKED -> "AF-L"
+            else -> "Auto"
+        }
+        b.valAspect.text = if (s.aspect <= 0f) "Off" else aspectShort(s.aspect) + if (s.aspectCrop) " C" else ""
         b.txtClip.text = String.format(Locale.US, "%03d", clipNumber)
 
-        b.cellRes.alpha = if (rec) 0.4f else 1f
-        b.cellFps.alpha = if (rec) 0.4f else 1f
-        b.cellProjectFps.alpha = if (rec) 0.4f else 1f
-        b.cellIso.alpha = if (c?.manualSensor == true) 1f else 0.4f
-        b.cellShutter.alpha = if (c?.manualSensor == true) 1f else 0.4f
-        b.cellFocus.alpha = if ((c?.minFocusDiopter ?: 0f) > 0f) 1f else 0.4f
+        val dim = 0.4f
+        for (v in listOf(b.cellRes, b.cellFps, b.cellProjectFps, b.cellLens, b.cellAspect)) v.alpha = if (rec) dim else 1f
+        b.cellIso.alpha = if (c?.manualSensor == true && !highSpeed) 1f else dim
+        b.cellShutter.alpha = if (c?.manualSensor == true && !highSpeed) 1f else dim
+        b.cellFocus.alpha = if ((c?.minFocusDiopter ?: 0f) > 0f) 1f else dim
 
         // Halaman fokus
-        b.txtFocusValue.text = s.focusDiopter?.let { focusLabel(it) } ?: "AF"
-        b.btnFocusA.text = focusA?.let { "A  ${focusLabel(it)}" } ?: "A"
-        b.btnFocusB.text = focusB?.let { "B  ${focusLabel(it)}" } ?: "B"
-        b.btnFocusAf.isActivated = s.focusDiopter == null
-        b.btnFocusAf.setTextColor(if (s.focusDiopter == null) Color.BLACK else getColorCompat(R.color.accent_text))
+        if (c != null && c.minFocusDiopter > 0f) {
+            if (focusMode == FocusMode.MANUAL) b.focusSlider.value = focusDiopter / c.minFocusDiopter
+            b.focusSlider.markA = focusA
+            b.focusSlider.markB = focusB
+            b.focusSlider.enabledManual = focusMode == FocusMode.MANUAL
+        }
+        b.txtFocusValue.text = when (focusMode) {
+            FocusMode.MANUAL -> focusLabel(focusDiopter)
+            FocusMode.LOCKED -> "AF-L"
+            else -> "AF"
+        }
+        val afOn = focusMode == FocusMode.CONTINUOUS
+        b.btnFocusAf.isActivated = afOn
+        b.btnFocusAf.setTextColor(if (afOn) Color.BLACK else color(R.color.accent_text))
 
         // Viewfinder
-        val clean = s.cleanDisplay
-        b.gridView.showGrid = s.showGrid && !clean
-        b.gridView.showFrame = s.showFrame
-        b.levelView.visibility = visible(s.showLevel && !clean)
-        b.histogram.visibility = visible(s.showHistogram && !clean)
+        val clean = s.clean
+        b.gridView.showGrid = s.gridLines && !clean
+        b.gridView.frameRatio = if (s.aspect > 0f && !s.aspectCrop && s.frameLines) s.aspect else 0f
+        b.levelView.visibility = visible(s.level && !clean)
+        b.histogram.visibility = visible(s.histogram && !clean)
         b.evRuler.visibility = visible(!clean)
-        b.evRuler.setEv(if (manual) 0f else s.evIndex * (c?.evStep ?: 0f))
-        b.recBorder.visibility = visible(rec)
-        b.btnDisp.setTextColor(if (clean) Color.WHITE else getColorCompat(R.color.accent_text))
+        b.evRuler.setEv(
+            when {
+                manual && s.meteredManual -> meteredEv()
+                manual -> 0f
+                else -> s.evSteps * (c?.evStep ?: 0f)
+            }
+        )
+        renderer.peaking = s.peaking
+        renderer.zebra = s.zebra
+        applyWbTint()
 
-        // REC
+        val badge = mutableListOf<String>()
+        if (s.fps > s.projectFps * 1.2f) badge += "S&Q ${s.fps}→${fpsText(s.projectFps)}"
+        if (s.aeLock) badge += "AE-L"
+        if (s.peaking) badge += "PEAK"
+        b.txtBadge.text = badge.joinToString("   ")
+        b.txtBadge.visibility = visible(badge.isNotEmpty() && !clean)
+
+        b.recBorder.visibility = visible(rec)
+        b.btnDisp.setTextColor(if (clean) Color.WHITE else color(R.color.accent_text))
         b.btnRecord.isSelected = rec
-        b.txtRecLabel.setTextColor(if (rec) Color.WHITE else getColorCompat(R.color.rec_red))
+        b.txtRecLabel.setTextColor(if (rec) Color.WHITE else color(R.color.rec_red))
         b.txtRecLabel.text = if (rec) "STOP" else "REC"
 
         updateInfoStrip()
     }
 
-    private fun getColorCompat(id: Int) = ContextCompat.getColor(this, id)
-
-    private fun visible(show: Boolean) = if (show) View.VISIBLE else View.GONE
-
-    private fun onOff(on: Boolean) = if (on) "On" else "Off"
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
-
-    private fun qualityLabel(q: Quality) = when (q) {
-        Quality.UHD -> "4K"
-        Quality.FHD -> "1080p"
-        Quality.HD -> "720p"
-        else -> "480p"
-    }
-
-    private fun zoomLabel(z: Float) =
-        if (z < 1f) String.format(Locale.US, "%.1fx  ultra-wide", z)
-        else String.format(Locale.US, "%.0fx", z)
-
     private fun lensLabel(): String {
-        val zoom = String.format(Locale.US, "%.1fx", zoomRatio)
-        return if (lensFacing == CameraSelector.LENS_FACING_FRONT) "Depan $zoom" else zoom
+        val l = lens ?: return "—"
+        val mm = (l.eqFocal * s.zoom).roundToInt()
+        return (if (l.front) "F " else "") + "${mm}mm"
     }
 
-    /** Shutter ditampilkan sebagai sudut (gaya kamera sinema) + kecepatan. */
-    private fun shutterLabel(ns: Long) = "${shutterAngle(ns)}  (1/${(1_000_000_000.0 / ns).roundToInt()})"
-
-    private fun shutterAngle(ns: Long) =
-        String.format(Locale.US, "%.1f°", 360.0 * s.fps * ns / 1_000_000_000.0)
-
-    private fun lookName(effect: Int) = when (effect) {
-        CaptureRequest.CONTROL_EFFECT_MODE_MONO -> "Mono"
-        CaptureRequest.CONTROL_EFFECT_MODE_SEPIA -> "Sepia"
-        CaptureRequest.CONTROL_EFFECT_MODE_NEGATIVE -> "Negatif"
-        CaptureRequest.CONTROL_EFFECT_MODE_SOLARIZE -> "Solarize"
-        CaptureRequest.CONTROL_EFFECT_MODE_POSTERIZE -> "Poster"
-        CaptureRequest.CONTROL_EFFECT_MODE_AQUA -> "Aqua"
-        CaptureRequest.CONTROL_EFFECT_MODE_WHITEBOARD -> "Whiteboard"
-        CaptureRequest.CONTROL_EFFECT_MODE_BLACKBOARD -> "Blackboard"
-        else -> "Standar"
+    private fun aspectShort(r: Float) = when {
+        abs(r - 4f / 3f) < 0.01f -> "4:3"
+        abs(r - 1f) < 0.01f -> "1:1"
+        abs(r - 9f / 16f) < 0.01f -> "9:16"
+        else -> String.format(Locale.US, "%.2f", r)
     }
 
     private fun awbName(mode: Int) = when (mode) {
-        CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT -> "Tungsten 3200K"
-        CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "Neon hangat 3500K"
-        CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT -> "Neon 4000K"
-        CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "Siang 5600K"
-        CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "Berawan 6500K"
-        CaptureRequest.CONTROL_AWB_MODE_SHADE -> "Teduh 7500K"
-        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "Senja"
+        CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT -> "Tungsten  3200K"
+        CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "Warm fluor.  3500K"
+        CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT -> "Fluorescent  4000K"
+        CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "Daylight  5600K"
+        CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "Cloudy  6500K"
+        CaptureRequest.CONTROL_AWB_MODE_SHADE -> "Shade  7500K"
+        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "Twilight"
         else -> "Auto"
     }
 
@@ -1172,17 +1427,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "5600K"
         CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "6500K"
         CaptureRequest.CONTROL_AWB_MODE_SHADE -> "7500K"
-        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "Senja"
+        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "Twilight"
         else -> "Auto"
     }
 
     private fun focusLabel(diopter: Float) =
         if (diopter < 0.05f) "∞" else String.format(Locale.US, "%.2fm", 1f / diopter)
-
-    private fun evLabel(): String {
-        val step = caps?.evStep ?: 0f
-        return String.format(Locale.US, "%+.1f", s.evIndex * step)
-    }
 
     private fun appVersion(): String = try {
         @Suppress("DEPRECATION")
@@ -1191,11 +1441,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         "-"
     }
 
+    private fun color(id: Int) = ContextCompat.getColor(this, id)
+    private fun visible(show: Boolean) = if (show) View.VISIBLE else View.GONE
+    private fun onOff(on: Boolean) = if (on) "On" else "Off"
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     // ================================================================ adapter daftar
 
-    /** Daftar gaya "roda pilihan": baris terpilih disorot merah. */
+    /** Daftar gaya "roda pilihan": baris terpilih disorot kuning. */
     private inner class PickAdapter : BaseAdapter() {
         var rows: List<Row> = emptyList()
         var selected = -1
@@ -1218,26 +1472,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
             value.visibility = if (r.value == null) View.GONE else View.VISIBLE
             value.text = r.value ?: ""
-            value.setTextColor(if (r.value == "Off") Color.argb(150, 255, 255, 255) else getColorCompat(R.color.accent_text))
-
-            row.setBackgroundColor(if (isSel) getColorCompat(R.color.accent) else Color.BLACK)
+            value.setTextColor(
+                when {
+                    isSel -> Color.BLACK
+                    r.value == "Off" -> Color.argb(150, 255, 255, 255)
+                    else -> color(R.color.accent_text)
+                }
+            )
+            row.setBackgroundColor(if (isSel) color(R.color.accent) else Color.BLACK)
             return row
         }
 
         private fun makeRow(): LinearLayout = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
             setPadding(dp(12), 0, dp(12), 0)
             addView(
                 TextView(context).apply { textSize = 13f; isSingleLine = true },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             )
             addView(
-                TextView(context).apply { textSize = 12f },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                TextView(context).apply { textSize = 10f },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             )
         }
     }
