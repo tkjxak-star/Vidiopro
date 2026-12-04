@@ -44,7 +44,7 @@ class EvRulerView @JvmOverloads constructor(
         for (i in 0..12) {
             val x = pad + span * i / 12f
             val major = i % 3 == 0
-            canvas.drawLine(x, baseY + 2 * density, x, baseY + (if (major) 5 else 3.5f) * density, ink)
+            canvas.drawLine(x, baseY + 2 * density, x, baseY + (if (major) 5f else 3.5f) * density, ink)
         }
         val labels = arrayOf("-2", "1", "0", "1", "2+")
         for (i in 0..4) {
