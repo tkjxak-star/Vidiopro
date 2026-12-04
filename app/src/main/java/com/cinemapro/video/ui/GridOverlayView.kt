@@ -62,7 +62,7 @@ class GridOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun clearFocus() {
+    fun hideFocusBox() {
         removeCallbacks(hideFocus)
         focusX = -1f
         invalidate()

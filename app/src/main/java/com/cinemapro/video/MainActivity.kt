@@ -528,7 +528,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             focusAnimator?.cancel()
             focusMode = FocusMode.CONTINUOUS
             focusPoint = null
-            b.gridView.clearFocus()
+            b.gridView.hideFocusBox()
             pushShot()
             updateUi()
         }
@@ -1007,7 +1007,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         focusAnimator?.cancel()
         focusMode = FocusMode.MANUAL
         focusDiopter = v.coerceIn(0f, 1f) * c.minFocusDiopter
-        b.gridView.clearFocus()
+        b.gridView.hideFocusBox()
         pushShot()
         updateUi()
     }
@@ -1053,7 +1053,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         focusPoint = null
         focusA = null
         focusB = null
-        b.gridView.clearFocus()
+        b.gridView.hideFocusBox()
     }
 
     private fun resetAll() {
