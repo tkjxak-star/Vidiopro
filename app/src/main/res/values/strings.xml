@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Cinema Video Pro</string>
+    <string name="permission_needed">Izin kamera diperlukan.\nKetuk di sini untuk memberi izin.</string>
+</resources>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Sedang merekam: kotak merah (stop) -->
+    <item android:state_selected="true">
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <solid android:color="#00000000" />
+                    <stroke android:width="4dp" android:color="@color/white" />
+                </shape>
+            </item>
+            <item android:left="24dp" android:top="24dp" android:right="24dp" android:bottom="24dp">
+                <shape android:shape="rectangle">
+                    <corners android:radius="5dp" />
+                    <solid android:color="@color/rec_red" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <!-- Siap: lingkaran merah -->
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <solid android:color="#00000000" />
+                    <stroke android:width="4dp" android:color="@color/white" />
+                </shape>
+            </item>
+            <item android:left="9dp" android:top="9dp" android:right="9dp" android:bottom="9dp">
+                <shape android:shape="oval">
+                    <solid android:color="@color/rec_red" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

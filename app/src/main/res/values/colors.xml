@@ -1,0 +1,10 @@
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="amber">#FFFFB300</color>
+    <color name="rec_red">#FFE53935</color>
+    <color name="panel">#CC0B0B0B</color>
+    <color name="chip">#73000000</color>
+    <color name="chip_stroke">#40FFFFFF</color>
+    <color name="icon_bg">#FF121212</color>
+</resources>
