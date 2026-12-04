@@ -30,6 +30,8 @@ class CameraCaps(info: CameraInfo) {
     val fpsOptions: List<Int>
     val awbModes: List<Int>
     val qualities: List<Quality>
+    val hasStabilization: Boolean
+    val effects: List<Int>
 
     init {
         val c2 = Camera2CameraInfo.from(info)
@@ -58,6 +60,16 @@ class CameraCaps(info: CameraInfo) {
             ?: intArrayOf(CaptureRequest.CONTROL_AWB_MODE_AUTO)
         awbModes = awb.filter { it != CaptureRequest.CONTROL_AWB_MODE_OFF }
             .ifEmpty { listOf(CaptureRequest.CONTROL_AWB_MODE_AUTO) }
+
+        val stab = c2.getCameraCharacteristic(
+            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+        ) ?: IntArray(0)
+        hasStabilization =
+            stab.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+
+        effects = (c2.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_EFFECTS)
+            ?: intArrayOf(CaptureRequest.CONTROL_EFFECT_MODE_OFF)).toList()
+            .ifEmpty { listOf(CaptureRequest.CONTROL_EFFECT_MODE_OFF) }
 
         val supported = Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
         qualities = listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)

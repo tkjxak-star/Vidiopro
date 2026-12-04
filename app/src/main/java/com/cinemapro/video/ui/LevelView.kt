@@ -55,6 +55,8 @@ class LevelView @JvmOverloads constructor(
         canvas.drawLine(cx - half, cy, cx + half, cy, paint)
         canvas.restore()
 
-        canvas.drawText(String.format(Locale.US, "%.1f°", tilt), cx, cy + 16 * density, text)
+        if (height > 30 * density) {
+            canvas.drawText(String.format(Locale.US, "%.1f°", tilt), cx, cy + 16 * density, text)
+        }
     }
 }
