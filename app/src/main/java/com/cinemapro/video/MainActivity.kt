@@ -2,15 +2,25 @@ package com.cinemapro.video
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CaptureRequest
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
 import android.provider.MediaStore
 import android.util.Range
 import android.view.MotionEvent
@@ -20,10 +30,10 @@ import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.SeekBar
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2Interop
@@ -51,6 +61,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.cinemapro.video.databinding.ActivityMainBinding
+import com.cinemapro.video.ui.FnTile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,7 +74,8 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
-    private enum class Panel { ISO, SHUTTER, WB, FOCUS, EV }
+    /** Parameter yang diatur lewat dial di panel kanan. */
+    private enum class Fn { ISO, SHUTTER, FOCUS, EV, ZOOM, WB }
 
     /** Semua pengaturan pengguna. null = otomatis. */
     private class ProSettings {
@@ -78,6 +90,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         var showLevel = true
         var showHistogram = true
         var torch = false
+        var aeLock = false
+        var awbLock = false
     }
 
     private lateinit var b: ActivityMainBinding
@@ -89,9 +103,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private var lensFacing = CameraSelector.LENS_FACING_BACK
-    private var panel: Panel? = null
+    private var selected: Fn = Fn.EV
+    private var zoomRatio = 1f
+    private var linearZoom = 0f
+    private var lastVideo: Uri? = null
 
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
     private lateinit var sensorManager: SensorManager
     private var smoothTilt = 0f
 
@@ -99,7 +118,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
         1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 12800
     )
-    private val shutterDenoms = listOf(8000, 4000, 2000, 1000, 500, 250, 125, 100, 60, 50, 48, 30, 25, 24)
+    private val shutterDenoms =
+        listOf(8000, 4000, 2000, 1000, 500, 250, 125, 100, 60, 50, 48, 30, 25, 24)
+
+    private val statusTicker = object : Runnable {
+        override fun run() {
+            updateStatusBar()
+            handler.postDelayed(this, 5000)
+        }
+    }
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -125,7 +152,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // ---------------------------------------------------------------- lifecycle
+    // ================================================================ lifecycle
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,12 +176,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         sensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         if (orientationListener.canDetectOrientation()) orientationListener.enable()
+        handler.post(statusTicker)
+        loadLatestThumbnail()
     }
 
     override fun onPause() {
         super.onPause()
         sensorManager.unregisterListener(this)
         orientationListener.disable()
+        handler.removeCallbacks(statusTicker)
     }
 
     override fun onStop() {
@@ -165,9 +195,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onDestroy() {
         super.onDestroy()
         analysisExecutor.shutdown()
+        ioExecutor.shutdown()
     }
 
-    // ---------------------------------------------------------------- permissions
+    // ================================================================ permissions
 
     private fun requiredPermissions(): List<String> {
         val list = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -180,7 +211,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun has(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    // ---------------------------------------------------------------- UI setup
+    // ================================================================ UI setup
 
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -191,49 +222,67 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun setupUi() {
-        b.btnRecord.setOnClickListener { toggleRecording() }
-        b.btnSwitch.setOnClickListener { switchCamera() }
-        b.chipQuality.setOnClickListener { cycleQuality() }
-        b.chipFps.setOnClickListener { cycleFps() }
-        b.chipIso.setOnClickListener { openPanel(Panel.ISO) }
-        b.chipShutter.setOnClickListener { openPanel(Panel.SHUTTER) }
-        b.chipWb.setOnClickListener { openPanel(Panel.WB) }
-        b.chipFocus.setOnClickListener { openPanel(Panel.FOCUS) }
-        b.chipEv.setOnClickListener { openPanel(Panel.EV) }
+        // Panel kiri
+        b.btnMenu.setOnClickListener { showMenu() }
+        b.btnQuality.setOnClickListener { pickQuality() }
+        b.btnFps.setOnClickListener { pickFps() }
+        b.btnLens.setOnClickListener { switchCamera() }
+        b.imgThumb.setOnClickListener { openLastVideo() }
 
-        b.btnGrid.setOnClickListener {
+        // Panel kanan: tombol Fn yang memilih dial
+        b.tileIso.setOnClickListener { select(Fn.ISO) }
+        b.tileShutter.setOnClickListener { select(Fn.SHUTTER) }
+        b.tileFocus.setOnClickListener { select(Fn.FOCUS) }
+        b.tileEv.setOnClickListener { select(Fn.EV) }
+        b.tileZoom.setOnClickListener { select(Fn.ZOOM) }
+        b.tileWb.setOnClickListener { select(Fn.WB) }
+
+        // Panel kanan: tombol Fn on/off
+        b.tileGrid.setOnClickListener {
             s.gridMode = (s.gridMode + 1) % 3
             updateUi()
         }
-        b.btnLevel.setOnClickListener {
+        b.tileLevel.setOnClickListener {
             s.showLevel = !s.showLevel
             updateUi()
         }
-        b.btnHist.setOnClickListener {
+        b.tileHist.setOnClickListener {
             if (recording != null) return@setOnClickListener
             s.showHistogram = !s.showHistogram
             bindCamera()
         }
-        b.btnTorch.setOnClickListener {
+        b.tileTorch.setOnClickListener {
+            if (caps?.hasFlash != true) return@setOnClickListener
             s.torch = !s.torch
             camera?.cameraControl?.enableTorch(s.torch)
             updateUi()
         }
 
-        b.btnAuto.setOnClickListener { setPanelAuto() }
-        b.btnClosePanel.setOnClickListener {
-            panel = null
+        b.btnAeLock.setOnClickListener {
+            s.aeLock = !s.aeLock
+            applyCameraSettings()
             updateUi()
         }
-        b.seekManual.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        b.btnAwbLock.setOnClickListener {
+            s.awbLock = !s.awbLock
+            applyCameraSettings()
+            updateUi()
+        }
+
+        // Dial
+        b.btnAuto.setOnClickListener { setSelectedAuto() }
+        b.btnMinus.setOnClickListener { stepDial(-1) }
+        b.btnPlus.setOnClickListener { stepDial(+1) }
+        b.seekDial.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) onPanelValue(progress)
+                if (fromUser) onDialValue(progress)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
             override fun onStopTrackingTouch(seekBar: SeekBar) {}
         })
 
+        b.btnRecord.setOnClickListener { toggleRecording() }
         b.txtMessage.setOnClickListener {
             permissionLauncher.launch(requiredPermissions().toTypedArray())
         }
@@ -246,8 +295,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     val cam = camera ?: return false
-                    val zoom = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1f
-                    cam.cameraControl.setZoomRatio(zoom * detector.scaleFactor)
+                    cam.cameraControl.setZoomRatio(zoomRatio * detector.scaleFactor)
                     return true
                 }
             })
@@ -268,7 +316,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val cam = camera ?: return
         if (s.focusDiopter != null) return // fokus manual aktif
         val point = b.previewView.meteringPointFactory.createPoint(x, y)
-        val flags = if (isManualExposure()) FocusMeteringAction.FLAG_AF
+        val flags = if (isManualExposure() || s.aeLock) FocusMeteringAction.FLAG_AF
         else FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
         val action = FocusMeteringAction.Builder(point, flags)
             .setAutoCancelDuration(5, TimeUnit.SECONDS)
@@ -276,7 +324,81 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         cam.cameraControl.startFocusAndMetering(action)
     }
 
-    // ---------------------------------------------------------------- camera
+    // ================================================================ menu (panel kiri)
+
+    private fun showMenu() {
+        val items = arrayOf("Resolusi", "Frame rate", "Reset semua ke AUTO", "Tentang aplikasi")
+        AlertDialog.Builder(this)
+            .setTitle("Menu")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> pickQuality()
+                    1 -> pickFps()
+                    2 -> resetAll()
+                    3 -> AlertDialog.Builder(this)
+                        .setTitle(getString(R.string.app_name))
+                        .setMessage(
+                            "Versi ${appVersion()}\n" +
+                                "Kamera video manual untuk semua HP Android 7.0+."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun pickQuality() {
+        if (recording != null) return
+        val list = caps?.qualities ?: return
+        if (list.isEmpty()) return
+        val labels = list.map { qualityLabel(it) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Resolusi")
+            .setSingleChoiceItems(labels, list.indexOf(s.quality)) { d, which ->
+                s.quality = list[which]
+                d.dismiss()
+                bindCamera()
+            }
+            .show()
+    }
+
+    private fun pickFps() {
+        if (recording != null) return
+        val list = caps?.fpsOptions ?: return
+        if (list.isEmpty()) {
+            toast("HP ini tidak mendukung pilihan FPS tetap")
+            return
+        }
+        val labels = list.map { "$it fps" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Frame rate")
+            .setSingleChoiceItems(labels, list.indexOf(s.fps)) { d, which ->
+                s.fps = list[which]
+                // Shutter tidak boleh lebih lambat dari 1 frame
+                s.shutterNs?.let { if (it > 1_000_000_000L / s.fps) s.shutterNs = null }
+                d.dismiss()
+                bindCamera()
+            }
+            .show()
+    }
+
+    private fun resetAll() {
+        s.iso = null
+        s.shutterNs = null
+        s.focusDiopter = null
+        s.evIndex = 0
+        s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+        s.aeLock = false
+        s.awbLock = false
+        camera?.cameraControl?.setLinearZoom(0f)
+        camera?.cameraControl?.cancelFocusAndMetering()
+        applyCameraSettings()
+        configureDial()
+        updateUi()
+    }
+
+    // ================================================================ camera
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
@@ -365,10 +487,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             cam.cameraControl.enableTorch(s.torch && c.hasFlash)
             cam.cameraInfo.zoomState.removeObservers(this)
             cam.cameraInfo.zoomState.observe(this) { z ->
-                b.txtZoom.text = String.format(Locale.US, "%.1fx", z.zoomRatio)
+                zoomRatio = z.zoomRatio
+                linearZoom = z.linearZoom
+                b.tileZoom.set("ZOOM", String.format(Locale.US, "%.1fx", zoomRatio))
+                if (selected == Fn.ZOOM) {
+                    b.txtDialValue.text = String.format(Locale.US, "%.1fx", zoomRatio)
+                    b.seekDial.progress = (linearZoom * 100).roundToInt()
+                }
             }
         }
+        if (!isSupported(selected)) selected = if (c.manualSensor) Fn.ISO else Fn.ZOOM
         applyCameraSettings()
+        configureDial()
         updateUi()
     }
 
@@ -381,7 +511,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    /** Menerapkan ISO, shutter, white balance, fokus manual dan EV tanpa restart kamera. */
+    /** Menerapkan ISO, shutter, WB, fokus, EV dan kunci AE/AWB tanpa restart kamera. */
     @OptIn(ExperimentalCamera2Interop::class)
     private fun applyCameraSettings() {
         val cam = camera ?: return
@@ -402,8 +532,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             options.setCaptureRequestOption(
                 CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / s.fps
             )
+        } else if (s.aeLock) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
         }
+
         options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, s.awbMode)
+        if (s.awbLock) options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
 
         val focus = s.focusDiopter
         if (focus != null && c.minFocusDiopter > 0f) {
@@ -430,32 +564,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         s.evIndex = 0
         s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
         s.torch = false
-        panel = null
+        s.aeLock = false
+        s.awbLock = false
         bindCamera()
     }
 
-    private fun cycleQuality() {
-        if (recording != null) return
-        val list = caps?.qualities ?: return
-        if (list.isEmpty()) return
-        s.quality = list[(list.indexOf(s.quality) + 1) % list.size]
-        bindCamera()
-    }
-
-    private fun cycleFps() {
-        if (recording != null) return
-        val list = caps?.fpsOptions ?: return
-        if (list.isEmpty()) {
-            toast("HP ini tidak mendukung pilihan FPS tetap")
-            return
-        }
-        s.fps = list[(list.indexOf(s.fps) + 1) % list.size]
-        // Shutter tidak boleh lebih lambat dari 1 frame
-        s.shutterNs?.let { if (it > 1_000_000_000L / s.fps) s.shutterNs = null }
-        bindCamera()
-    }
-
-    // ---------------------------------------------------------------- manual values
+    // ================================================================ manual values
 
     private fun isManualExposure(): Boolean =
         caps?.manualSensor == true && (s.iso != null || s.shutterNs != null)
@@ -467,8 +581,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     /** Default shutter mengikuti aturan 180°: 1 / (2 × fps). */
     private fun effectiveShutter(): Long {
-        val range = caps?.exposureRange ?: return 1_000_000_000L / (2 * s.fps)
-        return range.clamp(s.shutterNs ?: (1_000_000_000L / (2 * s.fps)))
+        val default = 1_000_000_000L / (2 * s.fps)
+        val range = caps?.exposureRange ?: return default
+        return range.clamp(s.shutterNs ?: default)
     }
 
     private fun isoOptions(): List<Int> {
@@ -483,66 +598,95 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             .filter { range.contains(it) }
     }
 
-    private fun openPanel(p: Panel) {
-        panel = if (panel == p) null else p
-        val c = caps
-        if (panel != null && c != null) {
-            val (max, pos) = when (p) {
-                Panel.ISO -> {
-                    val o = isoOptions()
-                    val target = effectiveIso()
-                    (o.size - 1) to (o.indices.minByOrNull { abs(o[it] - target) } ?: 0)
-                }
-                Panel.SHUTTER -> {
-                    val o = shutterOptions()
-                    val target = effectiveShutter()
-                    (o.size - 1) to (o.indices.minByOrNull { abs(o[it] - target) } ?: 0)
-                }
-                Panel.WB -> (c.awbModes.size - 1) to c.awbModes.indexOf(s.awbMode).coerceAtLeast(0)
-                Panel.FOCUS -> {
-                    val d = s.focusDiopter ?: 0f
-                    100 to (d / c.minFocusDiopter * 100f).roundToInt()
-                }
-                Panel.EV -> (c.evRange.upper - c.evRange.lower) to (s.evIndex - c.evRange.lower)
-            }
-            b.seekManual.max = max.coerceAtLeast(0)
-            b.seekManual.progress = pos.coerceIn(0, max.coerceAtLeast(0))
+    private fun isSupported(fn: Fn): Boolean {
+        val c = caps ?: return false
+        return when (fn) {
+            Fn.ISO, Fn.SHUTTER -> c.manualSensor
+            Fn.FOCUS -> c.minFocusDiopter > 0f
+            Fn.EV -> c.evRange.upper > c.evRange.lower
+            Fn.ZOOM -> true
+            Fn.WB -> c.awbModes.size > 1
         }
+    }
+
+    private fun select(fn: Fn) {
+        if (!isSupported(fn)) {
+            toast("Tidak didukung oleh kamera ini")
+            return
+        }
+        selected = fn
+        configureDial()
         updateUi()
     }
 
-    private fun onPanelValue(progress: Int) {
+    /** Mengatur rentang dan posisi slider sesuai parameter yang dipilih. */
+    private fun configureDial() {
         val c = caps ?: return
-        when (panel) {
-            Panel.ISO -> isoOptions().getOrNull(progress)?.let { s.iso = it }
-            Panel.SHUTTER -> shutterOptions().getOrNull(progress)?.let { s.shutterNs = it }
-            Panel.WB -> c.awbModes.getOrNull(progress)?.let { s.awbMode = it }
-            Panel.FOCUS -> s.focusDiopter = c.minFocusDiopter * progress / 100f
-            Panel.EV -> s.evIndex = c.evRange.lower + progress
-            null -> return
+        val (max, pos) = when (selected) {
+            Fn.ISO -> {
+                val o = isoOptions()
+                val target = effectiveIso()
+                (o.size - 1) to (o.indices.minByOrNull { abs(o[it] - target) } ?: 0)
+            }
+            Fn.SHUTTER -> {
+                val o = shutterOptions()
+                val target = effectiveShutter()
+                (o.size - 1) to (o.indices.minByOrNull { abs(o[it] - target) } ?: 0)
+            }
+            Fn.WB -> (c.awbModes.size - 1) to c.awbModes.indexOf(s.awbMode).coerceAtLeast(0)
+            Fn.FOCUS -> {
+                val d = s.focusDiopter ?: 0f
+                100 to (d / c.minFocusDiopter * 100f).roundToInt()
+            }
+            Fn.EV -> (c.evRange.upper - c.evRange.lower) to (s.evIndex - c.evRange.lower)
+            Fn.ZOOM -> 100 to (linearZoom * 100).roundToInt()
+        }
+        val safeMax = max.coerceAtLeast(0)
+        b.seekDial.max = safeMax
+        b.seekDial.progress = pos.coerceIn(0, safeMax)
+    }
+
+    private fun stepDial(delta: Int) {
+        val next = (b.seekDial.progress + delta).coerceIn(0, b.seekDial.max)
+        b.seekDial.progress = next
+        onDialValue(next)
+    }
+
+    private fun onDialValue(progress: Int) {
+        val c = caps ?: return
+        when (selected) {
+            Fn.ISO -> isoOptions().getOrNull(progress)?.let { s.iso = it }
+            Fn.SHUTTER -> shutterOptions().getOrNull(progress)?.let { s.shutterNs = it }
+            Fn.WB -> c.awbModes.getOrNull(progress)?.let { s.awbMode = it }
+            Fn.FOCUS -> s.focusDiopter = c.minFocusDiopter * progress / 100f
+            Fn.EV -> s.evIndex = c.evRange.lower + progress
+            Fn.ZOOM -> {
+                camera?.cameraControl?.setLinearZoom(progress / 100f)
+                return
+            }
         }
         applyCameraSettings()
         updateUi()
     }
 
-    private fun setPanelAuto() {
-        when (panel) {
-            Panel.ISO, Panel.SHUTTER -> {
+    private fun setSelectedAuto() {
+        when (selected) {
+            Fn.ISO, Fn.SHUTTER -> {
                 s.iso = null
                 s.shutterNs = null
             }
-            Panel.WB -> s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
-            Panel.FOCUS -> s.focusDiopter = null
-            Panel.EV -> s.evIndex = 0
-            null -> return
+            Fn.WB -> s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+            Fn.FOCUS -> s.focusDiopter = null
+            Fn.EV -> s.evIndex = 0
+            Fn.ZOOM -> camera?.cameraControl?.setLinearZoom(0f)
         }
-        // Kembalikan kamera ke mode otomatis penuh lalu terapkan ulang sisanya
         camera?.cameraControl?.cancelFocusAndMetering()
         applyCameraSettings()
-        panel?.let { val p = it; panel = null; openPanel(p) }
+        configureDial()
+        updateUi()
     }
 
-    // ---------------------------------------------------------------- recording
+    // ================================================================ recording
 
     @SuppressLint("MissingPermission")
     private fun toggleRecording() {
@@ -578,26 +722,85 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 is VideoRecordEvent.Start -> updateUi()
                 is VideoRecordEvent.Status -> {
                     val sec = TimeUnit.NANOSECONDS.toSeconds(event.recordingStats.recordedDurationNanos)
-                    b.txtRec.text = String.format(
-                        Locale.US, "● REC %02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60
+                    b.txtRecTime.text = String.format(
+                        Locale.US, "%02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60
                     )
                 }
                 is VideoRecordEvent.Finalize -> {
                     recording = null
-                    b.txtRec.text = "● REC 00:00:00"
                     if (event.hasError()) {
                         toast("Rekaman gagal (kode ${event.error})")
                     } else {
                         toast("Tersimpan di Movies/CinemaVideoPro")
+                        showThumbnail(event.outputResults.outputUri)
                     }
                     updateUi()
+                    updateStatusBar()
                 }
             }
         }
         updateUi()
     }
 
-    // ---------------------------------------------------------------- level sensor
+    // ================================================================ thumbnail klip terakhir
+
+    private fun loadLatestThumbnail() {
+        ioExecutor.execute {
+            val uri = try {
+                contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Video.Media._ID),
+                    "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?",
+                    arrayOf("CVP_%"),
+                    "${MediaStore.Video.Media.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0)
+                    ) else null
+                }
+            } catch (e: Exception) {
+                null
+            }
+            if (uri != null) showThumbnail(uri)
+        }
+    }
+
+    private fun showThumbnail(uri: Uri) {
+        if (uri == Uri.EMPTY) return
+        lastVideo = uri
+        ioExecutor.execute {
+            val bitmap: Bitmap? = try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(this, uri)
+                    retriever.getFrameAtTime(0)
+                } finally {
+                    retriever.release()
+                }
+            } catch (e: Exception) {
+                null
+            }
+            if (bitmap != null) b.imgThumb.post { b.imgThumb.setImageBitmap(bitmap) }
+        }
+    }
+
+    private fun openLastVideo() {
+        val uri = lastVideo ?: run {
+            toast("Belum ada klip")
+            return
+        }
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "video/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        } catch (e: ActivityNotFoundException) {
+            toast("Tidak ada aplikasi pemutar video")
+        }
+    }
+
+    // ================================================================ level sensor
 
     override fun onSensorChanged(event: SensorEvent) {
         val rotationDeg = when (displayRotation()) {
@@ -620,64 +823,114 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int = windowManager.defaultDisplay.rotation
 
-    // ---------------------------------------------------------------- UI state
+    // ================================================================ status bar
+
+    private fun updateStatusBar() {
+        val rec = recording != null
+        b.stStatus.text = if (rec) "● REC" else "STBY"
+        b.stStatus.setTextColor(
+            ContextCompat.getColor(this, if (rec) R.color.rec_red else R.color.white)
+        )
+        b.stFormat.text = "${qualityLabel(s.quality)} ${s.fps}"
+
+        // Perkiraan sisa waktu rekam dari ruang penyimpanan dan bitrate
+        b.stRemain.text = try {
+            val path = getExternalFilesDir(null)?.path ?: filesDir.path
+            val free = StatFs(path).availableBytes
+            val mbps = when (s.quality) {
+                Quality.UHD -> 48.0
+                Quality.FHD -> 16.0
+                Quality.HD -> 10.0
+                else -> 4.0
+            } * (s.fps / 30.0).coerceAtLeast(1.0)
+            val minutes = free / (mbps * 1_000_000 / 8) / 60
+            if (minutes >= 600) "${(minutes / 60).toInt()} jam" else "${minutes.toInt()} mnt"
+        } catch (e: Exception) {
+            "—"
+        }
+
+        val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
+        val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        b.stBattery.text = if (level in 0..100) "$level%" else "—"
+    }
+
+    // ================================================================ UI state
 
     private fun updateUi() {
         val c = caps
         val rec = recording != null
         val manual = isManualExposure()
 
-        b.chipQuality.text = qualityLabel(s.quality)
-        b.chipFps.text = "${s.fps} FPS"
-        b.chipIso.text = if (manual) "ISO ${effectiveIso()}" else "ISO AUTO"
-        b.chipShutter.text = if (manual) "S ${shutterLabel(effectiveShutter())}" else "S AUTO"
-        b.chipWb.text = "WB ${awbLabel(s.awbMode)}"
-        b.chipFocus.text = s.focusDiopter?.let { focusLabel(it) } ?: "AF"
-        b.chipEv.text = if (manual) "EV —" else evLabel()
-
-        b.chipIso.visibility = visible(c?.manualSensor == true)
-        b.chipShutter.visibility = visible(c?.manualSensor == true)
-        b.chipFocus.visibility = visible((c?.minFocusDiopter ?: 0f) > 0f)
-        b.chipEv.visibility = visible(c != null && c.evRange.upper > c.evRange.lower)
-        b.btnTorch.visibility = visible(c?.hasFlash == true)
-
-        for (v in listOf<View>(b.chipQuality, b.chipFps, b.btnSwitch, b.btnHist)) {
+        // Panel kiri
+        b.btnQuality.text = qualityLabel(s.quality)
+        b.btnFps.text = "${s.fps}p"
+        b.txtLens.text = if (lensFacing == CameraSelector.LENS_FACING_BACK) "BLKG" else "DEPAN"
+        for (v in listOf<View>(b.btnQuality, b.btnFps, b.btnLens, b.btnMenu, b.tileHist)) {
             v.isEnabled = !rec
             v.alpha = if (rec) 0.4f else 1f
         }
 
-        b.gridView.mode = s.gridMode
-        b.btnGrid.text = arrayOf("GRID", "GRID", "2.39:1")[s.gridMode]
-        b.btnGrid.isActivated = s.gridMode > 0
-        b.btnLevel.isActivated = s.showLevel
-        b.levelView.visibility = visible(s.showLevel)
-        b.btnHist.isActivated = s.showHistogram
-        b.histogram.visibility = visible(s.showHistogram)
-        b.btnTorch.isActivated = s.torch
+        // Grid Fn
+        b.tileIso.set("ISO", if (manual) "${effectiveIso()}" else "AUTO")
+        b.tileShutter.set("SHUTTER", if (manual) shutterLabel(effectiveShutter()) else "AUTO")
+        b.tileFocus.set("FOKUS", s.focusDiopter?.let { focusLabel(it) } ?: "AF")
+        b.tileEv.set("EV", if (manual) "—" else evLabel())
+        b.tileZoom.set("ZOOM", String.format(Locale.US, "%.1fx", zoomRatio))
+        b.tileWb.set("WB", awbLabel(s.awbMode))
+        b.tileGrid.set("GRID", arrayOf("OFF", "3×3", "2.39")[s.gridMode])
+        b.tileLevel.set("LEVEL", if (s.showLevel) "ON" else "OFF")
+        b.tileHist.set("HISTO", if (s.showHistogram) "ON" else "OFF")
+        b.tileTorch.set("TORCH", if (s.torch) "ON" else "OFF")
 
-        b.btnRecord.isSelected = rec
-        b.txtRec.visibility = visible(rec)
-
-        val p = panel
-        b.manualPanel.visibility = visible(p != null)
-        val chips: Map<Panel, TextView> = mapOf(
-            Panel.ISO to b.chipIso, Panel.SHUTTER to b.chipShutter, Panel.WB to b.chipWb,
-            Panel.FOCUS to b.chipFocus, Panel.EV to b.chipEv
+        val dialTiles: Map<Fn, FnTile> = mapOf(
+            Fn.ISO to b.tileIso, Fn.SHUTTER to b.tileShutter, Fn.FOCUS to b.tileFocus,
+            Fn.EV to b.tileEv, Fn.ZOOM to b.tileZoom, Fn.WB to b.tileWb
         )
-        chips.forEach { (key, view) -> view.isActivated = key == p }
-        b.chipIso.isActivated = b.chipIso.isActivated || manual
-        b.chipShutter.isActivated = b.chipShutter.isActivated || manual
-
-        if (p != null) {
-            b.txtPanelTitle.text = when (p) {
-                Panel.ISO -> "ISO (sensitivitas)"
-                Panel.SHUTTER -> "Shutter speed"
-                Panel.WB -> "White balance"
-                Panel.FOCUS -> "Fokus manual"
-                Panel.EV -> "Kompensasi eksposur"
-            }
-            b.txtPanelValue.text = chips[p]?.text
+        dialTiles.forEach { (fn, tile) ->
+            tile.isActivated = fn == selected
+            tile.alpha = if (isSupported(fn)) 1f else 0.35f
         }
+        b.tileGrid.isActivated = s.gridMode > 0
+        b.tileLevel.isActivated = s.showLevel
+        b.tileHist.isActivated = s.showHistogram
+        b.tileTorch.isActivated = s.torch
+        b.tileTorch.alpha = if (c?.hasFlash == true) 1f else 0.35f
+
+        b.btnAeLock.isActivated = s.aeLock
+        b.btnAeLock.alpha = if (manual) 0.35f else 1f
+        b.btnAwbLock.isActivated = s.awbLock
+
+        // Dial
+        b.txtDialTitle.text = when (selected) {
+            Fn.ISO -> "ISO"
+            Fn.SHUTTER -> "SHUTTER SPEED"
+            Fn.FOCUS -> "FOKUS MANUAL"
+            Fn.EV -> "KOMPENSASI EV"
+            Fn.ZOOM -> "ZOOM"
+            Fn.WB -> "WHITE BALANCE"
+        }
+        b.txtDialValue.text = when (selected) {
+            Fn.ISO -> if (manual) "${effectiveIso()}" else "AUTO"
+            Fn.SHUTTER -> if (manual) shutterLabel(effectiveShutter()) else "AUTO"
+            Fn.FOCUS -> s.focusDiopter?.let { focusLabel(it) } ?: "AF"
+            Fn.EV -> if (manual) "—" else evLabel()
+            Fn.ZOOM -> String.format(Locale.US, "%.1fx", zoomRatio)
+            Fn.WB -> awbLabel(s.awbMode)
+        }
+
+        // Viewfinder
+        b.gridView.mode = s.gridMode
+        b.levelView.visibility = visible(s.showLevel)
+        b.histogram.visibility = visible(s.showHistogram)
+        b.recBorder.visibility = visible(rec)
+
+        // Tombol rekam
+        b.btnRecord.isSelected = rec
+        if (!rec) b.txtRecTime.text = "STBY"
+        b.txtRecTime.setTextColor(
+            ContextCompat.getColor(this, if (rec) R.color.rec_red else R.color.white)
+        )
+        updateStatusBar()
     }
 
     private fun visible(show: Boolean) = if (show) View.VISIBLE else View.GONE
@@ -703,11 +956,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun focusLabel(diopter: Float) =
-        if (diopter < 0.05f) "MF ∞" else String.format(Locale.US, "MF %.2fm", 1f / diopter)
+        if (diopter < 0.05f) "∞" else String.format(Locale.US, "%.2fm", 1f / diopter)
 
     private fun evLabel(): String {
         val step = caps?.evStep ?: 0f
-        return String.format(Locale.US, "EV %+.1f", s.evIndex * step)
+        return String.format(Locale.US, "%+.1f", s.evIndex * step)
+    }
+
+    private fun appVersion(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "-"
+    } catch (e: Exception) {
+        "-"
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
