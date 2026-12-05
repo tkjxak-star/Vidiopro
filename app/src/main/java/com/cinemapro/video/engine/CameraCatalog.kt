@@ -52,6 +52,7 @@ object CameraCatalog {
         FormatOption(2560, 1440, "2K QHD", false),
         FormatOption(1920, 1080, "FHD 1080p", false),
         FormatOption(1280, 720, "HD 720p", false),
+        FormatOption(848, 480, "SD 480p", false),
         FormatOption(2880, 2160, "Open Gate 2.9K", true),
         FormatOption(2560, 1920, "Open Gate 2.5K", true),
         FormatOption(2048, 1536, "Open Gate 2K", true),
@@ -120,8 +121,13 @@ object CameraCatalog {
         encoderCache[key]?.let { return it }
         val ok = encoderInfos(mime).any { v ->
             try {
-                if (fps <= 30) v.isSizeSupported(w, h)
-                else v.areSizeAndRateSupported(w, h, fps.toDouble())
+                // Banyak encoder (mis. MediaTek) melapor kelipatan 16, padahal 1080 tetap bisa
+                // direkam (encoder menambah 8 baris internal). Jadi cek juga ukuran yang dibulatkan ke 16.
+                val w16 = (w + 15) / 16 * 16
+                val h16 = (h + 15) / 16 * 16
+                if (fps <= 30) v.isSizeSupported(w, h) || v.isSizeSupported(w16, h16)
+                else v.areSizeAndRateSupported(w, h, fps.toDouble()) ||
+                    v.areSizeAndRateSupported(w16, h16, fps.toDouble())
             } catch (e: Exception) {
                 false
             }
@@ -281,10 +287,12 @@ class CameraCaps(val lens: LensSpec, val chars: CameraCharacteristics) {
             fpsOptions(f, mime).isNotEmpty()
         }.toMutableList()
         // Ukuran high-speed yang bukan kandidat standar (mis. 1280x720 sudah ada)
+        // Hanya jika memberi fps yang tidak ada di format lain (mis. 240 fps di VGA)
+        val known = list.flatMap { fpsOptions(it, mime) }.toSet()
         for (s in highSpeedSizes) {
             if (list.none { it.width == s.width && it.height == s.height }) {
-                val f = FormatOption(s.width, s.height, "${s.height}p HS", false)
-                if (fpsOptions(f, mime).isNotEmpty()) list += f
+                val f = FormatOption(s.width, s.height, "VGA ${s.width}x${s.height}", false)
+                if (fpsOptions(f, mime).any { it !in known }) list += f
             }
         }
         return list.sortedWith(compareBy<FormatOption> { it.openGate }.thenByDescending { it.pixels })

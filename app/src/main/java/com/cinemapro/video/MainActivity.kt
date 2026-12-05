@@ -698,8 +698,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         val c = caps
         return when (kind) {
             ListKind.RES -> formats.map { f ->
-                val max = fpsByFormat[f.key].orEmpty().maxOrNull() ?: 30
-                Row(f.label, "${f.width}×${f.height}  ≤${max}", f.key)
+                Row(f.label, "${f.width}×${f.height}", f.key)
             } to formats.indexOfFirst { it.key == format?.key }
             ListKind.PROJECT_FPS -> projectFpsOptions.map { Row(fpsText(it)) } to
                 projectFpsOptions.indexOfFirst { abs(it - s.projectFps) < 0.01f }
@@ -709,7 +708,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 list.map { fps ->
                     val here = cur != null && fpsByFormat[cur.key].orEmpty().contains(fps)
                     val note = when {
-                        here && fps > s.projectFps * 1.2f -> "S&Q ${fmt1(fps / s.projectFps)}x"
+                        here && fps > s.projectFps * 1.5f -> "S&Q ${fmt1(fps / s.projectFps)}x"
                         here -> null
                         else -> c?.bestFormatFor(fps, cur?.aspect ?: 1.78f, mime())?.let { "maks ${it.label}" }
                     }
@@ -973,7 +972,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 MenuCell("m_hdr", "HDR", "Off", false),
                 MenuCell("m_fps", "FPS", "${s.fps}"),
                 MenuCell("m_res", "Video format", format?.let { "${it.width}x${it.height}P" } ?: "—"),
-                MenuCell("m_slow", "Slow motion", if (s.fps > s.projectFps * 1.2f) "${fmt1(s.fps / s.projectFps)}x" else "Off"),
+                MenuCell("m_slow", "Slow motion", if (s.fps > s.projectFps * 1.5f) "${fmt1(s.fps / s.projectFps)}x" else "Off"),
                 MenuCell("m_markers", "Markers", onOff(s.gridLines)),
                 MenuCell("m_light", "Video light", onOff(s.torch), c?.hasFlash == true && !highSpeed),
                 MenuCell("m_stab", "Stabilization", onOff(s.stabiliser)),
@@ -1088,7 +1087,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     /** Slow motion On = fps tertinggi (resolusi otomatis menyesuaikan), Off = kembali ke Project FPS. */
     private fun toggleSlowMotion() {
         if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
-        if (s.fps > s.projectFps * 1.2f) {
+        if (s.fps > s.projectFps * 1.5f) {
             val want = s.projectFps.roundToInt()
             val fl = allFps()
             selectFps(fl.minByOrNull { abs(it - want) } ?: 30)
@@ -1383,7 +1382,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         try {
             r.prepare(audio.sampleRate, audio.channels)
             r.start()
-            renderer.setEncoder(r.inputSurface, w, h) { ts -> r.ptsForCameraTimestamp(ts) }
+            renderer.setEncoder(r.inputSurface, r.encodedWidth, r.encodedHeight) { ts -> r.ptsForCameraTimestamp(ts) }
             if (r.slowFactor == 1f && audio.isRunning) audio.sink = AudioEngine.PcmSink { d, n, pts -> r.onPcm(d, n, pts) }
         } catch (e: Exception) {
             renderer.setEncoder(null, 0, 0, null)
@@ -1552,7 +1551,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     // ================================================================ tampilan
 
     private fun updateInfoStrip() {
-        b.infoMode.text = if (highSpeed || (recorder?.slowFactor ?: 1f) > 1f || s.fps > s.projectFps * 1.2f) "S&Q" else "SDR"
+        b.infoMode.text = if (highSpeed || (recorder?.slowFactor ?: 1f) > 1f || s.fps > s.projectFps * 1.5f) "S&Q" else "SDR"
         b.infoFormat.text = if (s.hevc) "H.265" else "H.264"
         val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager
         val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
@@ -1635,7 +1634,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         applyWbTint()
 
         val badge = mutableListOf<String>()
-        if (s.fps > s.projectFps * 1.2f) badge += "S&Q ${s.fps}→${fpsText(s.projectFps)}"
+        if (s.fps > s.projectFps * 1.5f) badge += "S&Q ${s.fps}→${fpsText(s.projectFps)}"
         if (s.aeLock) badge += "AE-L"
         if (s.peaking) badge += "PEAK"
         b.txtBadge.text = badge.joinToString("   ")

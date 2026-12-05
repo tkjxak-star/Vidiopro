@@ -41,6 +41,10 @@ class Recorder(private val context: Context, val config: RecordConfig) {
         private set
     var outputUri: Uri? = null
         private set
+    var encodedWidth = config.width
+        private set
+    var encodedHeight = config.height
+        private set
 
     private var video: MediaCodec? = null
     private var audio: MediaCodec? = null
@@ -63,7 +67,7 @@ class Recorder(private val context: Context, val config: RecordConfig) {
         if (config.cameraRealtimeClock) SystemClock.elapsedRealtimeNanos() - System.nanoTime() else 0L
     /** > 1 berarti slow motion. */
     val slowFactor: Float =
-        if (config.captureFps > config.projectFps * 1.2f) config.captureFps / config.projectFps else 1f
+        if (config.captureFps > config.projectFps * 1.5f) config.captureFps / config.projectFps else 1f
     private val useAudio = config.withAudio && slowFactor == 1f
     @Volatile var lastVideoPtsNs = 0L
         private set
@@ -80,7 +84,7 @@ class Recorder(private val context: Context, val config: RecordConfig) {
             setInteger(MediaFormat.KEY_FRAME_RATE, outFps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
-        val v = MediaCodec.createEncoderByType(config.mime)
+        var v = MediaCodec.createEncoderByType(config.mime)
         try {
             if (config.captureFps > 60 && Build.VERSION.SDK_INT >= 23) {
                 vf.setInteger(MediaFormat.KEY_OPERATING_RATE, config.captureFps)
@@ -88,9 +92,22 @@ class Recorder(private val context: Context, val config: RecordConfig) {
             }
             v.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
+            v.release()
+            v = MediaCodec.createEncoderByType(config.mime)
             vf.removeKeySafe(MediaFormat.KEY_OPERATING_RATE)
             vf.removeKeySafe(MediaFormat.KEY_PRIORITY)
-            v.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            try {
+                v.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (e2: Exception) {
+                // Encoder menolak ukuran bukan kelipatan 16 (mis. 1080): pakai 1088
+                v.release()
+                v = MediaCodec.createEncoderByType(config.mime)
+                encodedWidth = (config.width + 15) / 16 * 16
+                encodedHeight = (config.height + 15) / 16 * 16
+                vf.setInteger(MediaFormat.KEY_WIDTH, encodedWidth)
+                vf.setInteger(MediaFormat.KEY_HEIGHT, encodedHeight)
+                v.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
         }
         inputSurface = v.createInputSurface()
         video = v
