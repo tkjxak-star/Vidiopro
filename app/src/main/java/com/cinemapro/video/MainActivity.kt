@@ -76,7 +76,7 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity(), SensorEventListener,
     CameraController.Listener, GlRenderer.Listener, AudioEngine.LevelListener {
 
-    private enum class ListKind { STAB, RES, PROJECT_FPS, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, ASPECT, MENU, PROJECTS }
+    private enum class ListKind { ORIENT, STAB, RES, PROJECT_FPS, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, ASPECT, MENU, PROJECTS }
 
     private class Row(val label: String, val value: String? = null, val key: String = label)
 
@@ -700,6 +700,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             ListKind.ASPECT -> "Aspect"
             ListKind.MENU -> "Menu"
             ListKind.STAB -> "Stabilization"
+            ListKind.ORIENT -> "Orientasi layar"
             ListKind.PROJECTS -> "Open project"
         }
         b.btnListAuto.visibility = if (kind in listOf(ListKind.ISO, ListKind.SHUTTER, ListKind.WB, ListKind.EV, ListKind.ASPECT))
@@ -781,6 +782,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             ListKind.ASPECT -> aspectOptions.map { Row(it.second) } to
                 aspectOptions.indexOfFirst { abs(it.first - s.aspect) < 0.005f }
             ListKind.MENU -> menuRows() to -1
+            ListKind.ORIENT -> orientOrder.map { Row(orientLabel(it)) } to orientOrder.indexOf(s.orient)
             ListKind.STAB -> stabOrder.map { m ->
                 Row(stabLabel(m), if (stabAvailable(m)) null else "tidak didukung")
             } to stabOrder.indexOf(s.stabMode)
@@ -885,6 +887,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 s.aspect = aspectOptions.getOrNull(position)?.first ?: return
                 applyCrop()
             }
+            ListKind.ORIENT -> {
+                val o = orientOrder.getOrNull(position) ?: return
+                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+                s.orient = o
+                rotLocked = false
+                s.save()
+                requestedOrientation = orientationRequest()
+            }
             ListKind.STAB -> {
                 val m = stabOrder.getOrNull(position) ?: return
                 if (!stabAvailable(m)) {
@@ -969,14 +979,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             "torch" -> { s.torch = !s.torch; pushShot() }
             "aeLock" -> { s.aeLock = !s.aeLock; pushShot() }
             "rot" -> { s.rotate180 = !s.rotate180; applyRotation() }
-            "orient" -> {
-                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
-                s.orient = (s.orient + 1) % 3
-                rotLocked = false
-                s.save()
-                toast("Orientasi layar: ${orientLabel()}")
-                requestedOrientation = orientationRequest()
-            }
+            "orient" -> { fromMenu = b.pageMenu.visibility == View.VISIBLE; openList(ListKind.ORIENT); return }
             "reset" -> resetAll()
         }
         s.save()
@@ -1878,7 +1881,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-    private fun orientLabel() = when (s.orient) {
+    /** Urutan di daftar: Auto, Landscape, Portrait. */
+    private val orientOrder = listOf(2, 0, 1)
+
+    private fun orientLabel(o: Int = s.orient) = when (o) {
         1 -> "Portrait"
         2 -> "Auto"
         else -> "Landscape"

@@ -127,6 +127,10 @@ class GalleryActivity : AppCompatActivity() {
     }
 
     private var pendingOpen: Uri? = null
+    private var fullscreen = false
+    private lateinit var top: View
+    private lateinit var btnFull: TextView
+    private var videoAspect = 0f
 
     override fun onResume() {
         super.onResume()
@@ -147,7 +151,11 @@ class GalleryActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (viewer.visibility == View.VISIBLE) closeViewer() else super.onBackPressed()
+        when {
+            fullscreen -> setFullscreen(false)
+            viewer.visibility == View.VISIBLE -> closeViewer()
+            else -> super.onBackPressed()
+        }
     }
 
     // ================================================================ UI
@@ -243,6 +251,7 @@ class GalleryActivity : AppCompatActivity() {
         top.addView(barButton("Share") { current?.let { share(it) } })
         top.addView(barButton("Hapus") { current?.let { confirmDelete(it) } })
         box.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        this.top = top
         box.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bottom = LinearLayout(this).apply {
@@ -270,6 +279,12 @@ class GalleryActivity : AppCompatActivity() {
         bottom.addView(seek, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         txtTime = text("00:00 / 00:00", 12f).apply { typeface = android.graphics.Typeface.MONOSPACE }
         bottom.addView(txtTime)
+        btnFull = text("⛶", 20f, accent).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Layar penuh"
+            setOnClickListener { setFullscreen(!fullscreen) }
+        }
+        bottom.addView(btnFull, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT))
         box.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         controls = box
         viewer.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -449,6 +464,8 @@ class GalleryActivity : AppCompatActivity() {
             videoView.setVideoURI(item.uri)
             videoView.setOnPreparedListener { mp ->
                 seek.max = mp.duration
+                videoAspect = if (mp.videoHeight > 0) mp.videoWidth.toFloat() / mp.videoHeight else 0f
+                if (fullscreen) setFullscreen(true)
                 videoView.start()
                 main.postDelayed({ if (videoView.isPlaying) controls.visibility = View.GONE }, 2500)
             }
@@ -463,7 +480,27 @@ class GalleryActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Layar penuh: layar diputar mengikuti video (landscape/potret), bar atas disembunyikan,
+     * kontrol muncul saat layar disentuh. Tombol ⛶ atau Back untuk keluar.
+     */
+    private fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        requestedOrientation = when {
+            !on -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            current?.video == true && videoAspect >= 1f -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            current?.video == true && videoAspect > 0f -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
+        top.visibility = if (on) View.GONE else View.VISIBLE
+        btnFull.text = if (on) "✕⛶" else "⛶"
+        btnFull.textSize = if (on) 15f else 20f
+        if (on) main.postDelayed({ if (fullscreen && videoView.isPlaying) controls.visibility = View.GONE }, 1500)
+        else controls.visibility = View.VISIBLE
+    }
+
     private fun closeViewer() {
+        if (fullscreen) setFullscreen(false)
         videoView.stopPlayback()
         imageView.setImageDrawable(null)
         viewer.visibility = View.GONE
