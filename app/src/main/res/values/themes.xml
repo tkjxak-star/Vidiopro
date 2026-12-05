@@ -81,4 +81,12 @@
         <item name="android:textColor">@color/accent_text</item>
         <item name="android:textSize">13sp</item>
     </style>
+
+    <style name="MenuTab">
+        <item name="android:layout_width">30dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/accent_dark</item>
+        <item name="android:textSize">15sp</item>
+    </style>
 </resources>

@@ -43,6 +43,9 @@ data class ShotParams(
     val torch: Boolean = false,
     val stabiliser: Boolean = true,
     val zoom: Float = 1f,
+    /** 0 = bawaan lensa. */
+    val aperture: Float = 0f,
+    val faceAf: Boolean = false,
 )
 
 data class LiveResult(
@@ -51,6 +54,7 @@ data class LiveResult(
     val focusDiopter: Float?,
     val afState: Int?,
     val aeState: Int?,
+    val faces: Int = 0,
 )
 
 /** Kamera Camera2: sesi normal atau sesi high-speed (120/240 fps). */
@@ -85,6 +89,8 @@ class CameraController(private val context: Context) {
     @Volatile private var lastExposure: Long? = null
     @Volatile private var lastFocus: Float? = null
     private var afLockPending = false
+    @Volatile private var faceRegion: MeteringRectangle? = null
+    private var lastFaceSubmit = 0L
     private var resultCounter = 0
 
     @SuppressLint("MissingPermission")
@@ -258,6 +264,11 @@ class CameraController(private val context: Context) {
 
         // --- Region fokus / metering
         val region = p.focusPoint?.let { (x, y) -> meteringAt(x, y, c, crop) }
+            ?: (if (p.faceAf && p.focusMode == FocusMode.CONTINUOUS) faceRegion else null)
+        if (p.faceAf && c.faceDetectMode != 0) {
+            b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, c.faceDetectMode)
+        }
+        if (p.aperture > 0f && c.apertures.size > 1) b.set(CaptureRequest.LENS_APERTURE, p.aperture)
 
         // --- Fokus
         val canFocus = c.minFocusDiopter > 0f
@@ -375,6 +386,25 @@ class CameraController(private val context: Context) {
                 if (params.shutterAuto && exp != null) lastExposure = exp
             }
             if (focus != null) lastFocus = focus
+            var faceCount = 0
+            if (params.faceAf) {
+                val faces = result.get(CaptureResult.STATISTICS_FACES)
+                faceCount = faces?.size ?: 0
+                val best = faces?.maxByOrNull { it.bounds.width() * it.bounds.height() }
+                val newRegion = best?.let {
+                    MeteringRectangle(it.bounds, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+                }
+                val now = System.currentTimeMillis()
+                val changed = (newRegion == null) != (faceRegion == null) ||
+                    (newRegion != null && faceRegion != null &&
+                        kotlin.math.abs(newRegion.x - faceRegion!!.x) + kotlin.math.abs(newRegion.y - faceRegion!!.y) >
+                        newRegion.width / 4)
+                if (changed && now - lastFaceSubmit > 400) {
+                    faceRegion = newRegion
+                    lastFaceSubmit = now
+                    if (params.focusMode == FocusMode.CONTINUOUS && params.focusPoint == null) submit()
+                }
+            } else faceRegion = null
             if (waitingLock) {
                 val done = af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                     af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
@@ -385,7 +415,7 @@ class CameraController(private val context: Context) {
             }
             // Laporan ke UI ~10x per detik saja
             if (++resultCounter % maxOf(1, fps / 10) == 0) {
-                val r = LiveResult(iso, exp, focus, af, ae)
+                val r = LiveResult(iso, exp, focus, af, ae, faceCount)
                 post { it.onLiveResult(r) }
             }
         }

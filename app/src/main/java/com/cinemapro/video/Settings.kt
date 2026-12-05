@@ -47,6 +47,9 @@ class Settings(context: Context) {
     var zebra = p.getBoolean("zebra", false)
     var micGain = p.getInt("micGain", 0)
     var rotate180 = p.getBoolean("rot180", false)
+    var faceAf = p.getBoolean("faceAf", false)
+    var aperture = 0f
+    var menuTab = p.getInt("menuTab", 1)
     var torch = false
     var clean = false
 
@@ -83,6 +86,8 @@ class Settings(context: Context) {
             .putBoolean("zebra", zebra)
             .putInt("micGain", micGain)
             .putBoolean("rot180", rotate180)
+            .putBoolean("faceAf", faceAf)
+            .putInt("menuTab", menuTab)
             .apply()
     }
 

@@ -59,6 +59,13 @@
                         android:layout_gravity="bottom|start"
                         android:layout_margin="6dp" />
 
+                    <com.cinemapro.video.ui.ZoomRockerView
+                        android:id="@+id/zoomRocker"
+                        android:layout_width="34dp"
+                        android:layout_height="170dp"
+                        android:layout_gravity="end|center_vertical"
+                        android:layout_marginEnd="6dp" />
+
                     <TextView
                         android:id="@+id/txtBadge"
                         android:layout_width="wrap_content"
@@ -427,6 +434,46 @@
                             android:progressTint="#FF2EC24A"
                             android:thumbTint="#FFDDDDDD" />
                     </LinearLayout>
+                </LinearLayout>
+
+                <!-- Halaman Menu 1 / 2 / 3 -->
+                <LinearLayout
+                    android:id="@+id/pageMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+                    <LinearLayout style="@style/PanelHeader" android:layout_height="34dp">
+                        <TextView
+                            android:id="@+id/btnMenuClose"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:paddingEnd="10dp"
+                            android:text="✕"
+                            android:textColor="@color/accent_text"
+                            android:textSize="16sp" />
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Menu"
+                            android:textColor="@color/white"
+                            android:textSize="14sp" />
+                        <TextView android:id="@+id/tabMenu1" style="@style/MenuTab" android:text="1" />
+                        <TextView android:id="@+id/tabMenu2" style="@style/MenuTab" android:text="2" />
+                        <TextView android:id="@+id/tabMenu3" style="@style/MenuTab" android:text="3" />
+                    </LinearLayout>
+                    <ScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:scrollbars="none">
+                        <LinearLayout
+                            android:id="@+id/menuGrid"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </ScrollView>
                 </LinearLayout>
 
                 <!-- Halaman WB custom -->

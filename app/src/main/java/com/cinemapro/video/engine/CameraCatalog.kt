@@ -48,10 +48,10 @@ object CameraCatalog {
 
     /** Kandidat resolusi. Kamera dan encoder HP yang menentukan mana yang tampil. */
     private val CANDIDATES = listOf(
-        FormatOption(3840, 2160, "4K", false),
-        FormatOption(2560, 1440, "2K", false),
-        FormatOption(1920, 1080, "1080p", false),
-        FormatOption(1280, 720, "720p", false),
+        FormatOption(3840, 2160, "4K UHD", false),
+        FormatOption(2560, 1440, "2K QHD", false),
+        FormatOption(1920, 1080, "FHD 1080p", false),
+        FormatOption(1280, 720, "HD 720p", false),
         FormatOption(2880, 2160, "Open Gate 2.9K", true),
         FormatOption(2560, 1920, "Open Gate 2.5K", true),
         FormatOption(2048, 1536, "Open Gate 2K", true),
@@ -176,6 +176,19 @@ class CameraCaps(val lens: LensSpec, val chars: CameraCharacteristics) {
     val oisAvailable: Boolean =
         chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+
+    /** Mode deteksi wajah terbaik (0 = tidak ada). */
+    val faceDetectMode: Int =
+        chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)?.let { m ->
+            when {
+                m.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
+                m.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL) -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL
+                else -> 0
+            }
+        } ?: 0
+
+    val apertures: List<Float> =
+        chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList().orEmpty()
 
     val maxDigitalZoom: Float =
         chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f

@@ -349,6 +349,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         applyRotation()
         applyCrop()
         cameraReady = false
+        s.zoom = s.zoom.coerceIn(c.minZoom, c.maxZoom)
+        zoomTarget = s.zoom
+        s.aperture = 0f
         val target = renderer.cameraSurface(size)
         controller.open(c, size, s.fps, highSpeed, target, shot(), this)
         updateUi()
@@ -372,6 +375,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         torch = s.torch,
         stabiliser = s.stabiliser,
         zoom = s.zoom,
+        aperture = s.aperture,
+        faceAf = s.faceAf,
     )
 
     private fun pushShot() {
@@ -487,12 +492,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.cellAspect.setOnClickListener { openList(ListKind.ASPECT) }
         b.cellFocus.setOnClickListener { openFocusPage() }
         b.evRuler.setOnClickListener { openList(ListKind.EV) }
-        b.btnMenu.setOnClickListener { openList(ListKind.MENU) }
+        b.btnMenu.setOnClickListener { openMenu(s.menuTab) }
+        b.btnMenuClose.setOnClickListener { showGridPage() }
+        b.tabMenu1.setOnClickListener { openMenu(1) }
+        b.tabMenu2.setOnClickListener { openMenu(2) }
+        b.tabMenu3.setOnClickListener { openMenu(3) }
+        b.zoomRocker.onSpeed = { v -> setZoomSpeed(v) }
         b.txtProject.setOnClickListener { openList(ListKind.PROJECTS) }
 
         b.listView.adapter = listAdapter
         b.listView.setOnItemClickListener { _, _, position, _ -> onListPick(position) }
-        b.txtListTitle.setOnClickListener { showGridPage() }
+        b.txtListTitle.setOnClickListener { backFromList() }
         b.btnListAuto.setOnClickListener { onListHeaderButton() }
 
         // WB tint
@@ -560,9 +570,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val c = caps ?: return false
-                s.zoom = (s.zoom * detector.scaleFactor).coerceIn(c.minZoom, c.maxZoom)
-                pushShot()
-                b.valLens.text = lensLabel()
+                zoomAnimator?.cancel()
+                zoomTarget = (zoomTarget * detector.scaleFactor).coerceIn(c.minZoom, c.maxZoom)
+                startZoomLoop()
                 return true
             }
         })
@@ -609,13 +619,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     // ================================================================ halaman panel kanan
 
     private fun showPage(page: View) {
-        for (p in listOf(b.pageGrid, b.pageList, b.pageFocus, b.pageWbCustom)) {
+        for (p in listOf(b.pageGrid, b.pageList, b.pageFocus, b.pageWbCustom, b.pageMenu)) {
             p.visibility = if (p == page) View.VISIBLE else View.GONE
         }
     }
 
     private fun showGridPage() {
         listKind = null
+        fromMenu = false
         showPage(b.pageGrid)
         updateUi()
     }
@@ -803,7 +814,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             ListKind.LENS -> {
                 val ch = lensChoices.getOrNull(position) ?: return
                 val changed = ch.lens.id != lens?.id
+                if (!changed) {
+                    animateZoomTo(ch.zoom)
+                    refreshList(center = false)
+                    return
+                }
                 s.zoom = ch.zoom
+                zoomTarget = ch.zoom
                 if (changed) {
                     s.lensId = ch.lens.id
                     resetFocus()
@@ -870,7 +887,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     private fun onMenuPick(key: String) {
         when (key) {
-            "project" -> { openList(ListKind.PROJECTS); return }
+            "project" -> { fromMenu = true; openList(ListKind.PROJECTS); return }
             "library" -> openGallery()
             "stab" -> { s.stabiliser = !s.stabiliser; pushShot() }
             "metered" -> s.meteredManual = !s.meteredManual
@@ -902,6 +919,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         s.save()
         updateUi()
         refreshList(center = false)
+        if (b.pageMenu.visibility == View.VISIBLE) buildMenuGrid()
     }
 
     private fun onListHeaderButton() {
@@ -922,6 +940,240 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         pushShot()
         updateUi()
         refreshList(center = true)
+    }
+
+    // ---------------------------------------------------------------- Menu 1 / 2 / 3
+
+    private var fromMenu = false
+
+    private class MenuCell(val key: String, val title: String, val value: String, val enabled: Boolean = true)
+
+    private fun openMenu(tab: Int) {
+        s.menuTab = tab
+        listKind = null
+        showPage(b.pageMenu)
+        buildMenuGrid()
+    }
+
+    private fun backFromList() {
+        if (fromMenu) {
+            fromMenu = false
+            listKind = null
+            openMenu(s.menuTab)
+        } else showGridPage()
+    }
+
+    private fun menuCells(tab: Int): List<MenuCell> {
+        val c = caps
+        val manualOk = c?.manualSensor == true && !highSpeed
+        return when (tab) {
+            1 -> listOf(
+                MenuCell("m_lens", "Lens", lensLabel()),
+                MenuCell("m_iris", "Iris", irisLabel(), (c?.apertures?.size ?: 0) > 1),
+                MenuCell("m_hdr", "HDR", "Off", false),
+                MenuCell("m_fps", "FPS", "${s.fps}"),
+                MenuCell("m_res", "Video format", format?.let { "${it.width}x${it.height}P" } ?: "—"),
+                MenuCell("m_slow", "Slow motion", if (s.fps > s.projectFps * 1.2f) "${fmt1(s.fps / s.projectFps)}x" else "Off"),
+                MenuCell("m_markers", "Markers", onOff(s.gridLines)),
+                MenuCell("m_light", "Video light", onOff(s.torch), c?.hasFlash == true && !highSpeed),
+                MenuCell("m_stab", "Stabilization", onOff(s.stabiliser)),
+                MenuCell("m_aspect", "Aspect", if (s.aspect <= 0f) "Off" else aspectShort(s.aspect)),
+            )
+            2 -> listOf(
+                MenuCell("m_wb", "WB", if (s.awbCustom) "Custom" else awbShort(s.awbMode)),
+                MenuCell("m_iso", "ISO", if (!s.isoAuto && manualOk) "${s.iso}" else "Auto", manualOk),
+                MenuCell("m_shutter", "Shutter", if (!s.shutterAuto && manualOk) String.format(Locale.US, "%.1f", s.shutterAngle) else "Auto", manualOk),
+                MenuCell("m_ev", "AE level", if (c == null) "—" else String.format(Locale.US, "%+.1f", s.evSteps * c.evStep), !isManual()),
+                MenuCell("m_mic", "Input volume", "+${s.micGain} dB"),
+                MenuCell("m_codec", "Codec", if (s.hevc) "H.265" else "H.264", CameraCatalog.hasEncoder(CameraCatalog.MIME_HEVC)),
+                MenuCell("m_face", "Face/Eye AF", onOff(s.faceAf), (c?.faceDetectMode ?: 0) != 0),
+                MenuCell("m_focus", "Focus", b.valFocus.text.toString()),
+            )
+            else -> menuRows().filter { it.key != "stab" }.map { MenuCell(it.key, it.label, it.value ?: "") }
+        }
+    }
+
+    private fun buildMenuGrid() {
+        val tab = s.menuTab
+        for ((i, t) in listOf(b.tabMenu1, b.tabMenu2, b.tabMenu3).withIndex()) {
+            t.setTextColor(color(if (i + 1 == tab) R.color.accent_text else R.color.accent_dark))
+        }
+        val grid = b.menuGrid
+        grid.removeAllViews()
+        val cells = menuCells(tab)
+        var row: LinearLayout? = null
+        cells.forEachIndexed { i, cell ->
+            if (i % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                        bottomMargin = dp(2)
+                    }
+                }
+                grid.addView(row)
+            }
+            row!!.addView(makeMenuCell(cell))
+        }
+        if (cells.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+    }
+
+    private fun makeMenuCell(cell: MenuCell): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.cell_bg)
+        setPadding(dp(6), dp(3), dp(4), 0)
+        isClickable = true
+        alpha = if (cell.enabled) 1f else 0.4f
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(2) }
+        addView(TextView(context).apply {
+            text = cell.title; textSize = 10f; setTextColor(Color.argb(220, 255, 255, 255)); isSingleLine = true
+        })
+        addView(TextView(context).apply {
+            text = cell.value; textSize = 15f; setTextColor(color(R.color.accent_text)); isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        setOnClickListener { onMenuCell(cell) }
+    }
+
+    private fun onMenuCell(cell: MenuCell) {
+        if (!cell.enabled) {
+            toast(
+                when (cell.key) {
+                    "m_hdr" -> "HDR belum didukung di versi ini"
+                    "m_iris" -> "Iris lensa HP ini tetap ${irisLabel()}"
+                    "m_face" -> "Kamera ini tidak punya deteksi wajah"
+                    else -> "${cell.title} tidak tersedia di mode ini"
+                }
+            )
+            return
+        }
+        val list: ListKind? = when (cell.key) {
+            "m_lens" -> ListKind.LENS
+            "m_fps" -> ListKind.FPS
+            "m_res" -> ListKind.RES
+            "m_aspect" -> ListKind.ASPECT
+            "m_wb" -> ListKind.WB
+            "m_iso" -> ListKind.ISO
+            "m_shutter" -> ListKind.SHUTTER
+            "m_ev" -> ListKind.EV
+            else -> null
+        }
+        if (list != null) {
+            fromMenu = true
+            openList(list)
+            if (listKind == null) fromMenu = false
+            return
+        }
+        when (cell.key) {
+            "m_iris" -> {
+                val ap = caps?.apertures.orEmpty()
+                val cur = if (s.aperture > 0f) s.aperture else ap.firstOrNull() ?: 0f
+                s.aperture = ap[(ap.indexOf(cur) + 1) % ap.size]
+                pushShot()
+            }
+            "m_slow" -> toggleSlowMotion()
+            "m_markers" -> s.gridLines = !s.gridLines
+            "m_light" -> { s.torch = !s.torch; pushShot() }
+            "m_stab" -> { s.stabiliser = !s.stabiliser; pushShot() }
+            "m_mic" -> onMenuPick("mic")
+            "m_codec" -> onMenuPick("codec")
+            "m_face" -> { s.faceAf = !s.faceAf; pushShot() }
+            "m_focus" -> { openFocusPage(); return }
+            else -> { onMenuPick(cell.key); return }
+        }
+        s.save()
+        updateUi()
+        buildMenuGrid()
+    }
+
+    /** Slow motion On = fps tertinggi (resolusi otomatis menyesuaikan), Off = kembali ke Project FPS. */
+    private fun toggleSlowMotion() {
+        if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+        if (s.fps > s.projectFps * 1.2f) {
+            val want = s.projectFps.roundToInt()
+            val fl = allFps()
+            selectFps(fl.minByOrNull { abs(it - want) } ?: 30)
+        } else {
+            val hs = allFps().filter { it >= s.projectFps * 2 }.maxOrNull()
+            if (hs == null) toast("HP ini tidak mendukung slow motion") else selectFps(hs)
+        }
+    }
+
+    private fun irisLabel(): String {
+        val ap = if (s.aperture > 0f) s.aperture else caps?.apertures?.firstOrNull() ?: lens?.aperture ?: 0f
+        return if (ap > 0f) String.format(Locale.US, "F%.1f", ap) else "—"
+    }
+
+    // ---------------------------------------------------------------- Zoom halus
+
+    private var zoomTarget = 1f
+    private var zoomSpeed = 0f
+    private var zoomAnimator: ValueAnimator? = null
+    private var zoomLoopRunning = false
+    private var lastZoomFrame = 0L
+
+    /** Tuas W-T: kecepatan -1..1. Zoom bergerak eksponensial agar terasa rata seperti lensa sinema. */
+    private fun setZoomSpeed(v: Float) {
+        zoomAnimator?.cancel()
+        zoomSpeed = v
+        if (v == 0f) zoomTarget = s.zoom
+        startZoomLoop()
+    }
+
+    private fun startZoomLoop() {
+        if (zoomLoopRunning) return
+        zoomLoopRunning = true
+        lastZoomFrame = System.nanoTime()
+        handler.post(zoomLoop)
+    }
+
+    private val zoomLoop = object : Runnable {
+        override fun run() {
+            val c = caps
+            if (c == null) { zoomLoopRunning = false; return }
+            val now = System.nanoTime()
+            val dt = ((now - lastZoomFrame) / 1e9f).coerceIn(0f, 0.1f)
+            lastZoomFrame = now
+            if (zoomSpeed != 0f) {
+                // kecepatan penuh = 1 stop (2x) per detik
+                zoomTarget = (zoomTarget * Math.pow(2.0, (zoomSpeed * dt).toDouble()).toFloat())
+                    .coerceIn(c.minZoom, c.maxZoom)
+            }
+            // haluskan menuju target (ease-out)
+            val k = 1f - Math.exp(-dt * 10.0).toFloat()
+            val next = s.zoom + (zoomTarget - s.zoom) * k
+            val done = zoomSpeed == 0f && abs(zoomTarget - s.zoom) < 0.002f
+            s.zoom = if (done) zoomTarget else next
+            pushShot()
+            b.valLens.text = lensLabel()
+            b.zoomRocker.label = lensLabel()
+            if (done) {
+                zoomLoopRunning = false
+                if (b.pageMenu.visibility == View.VISIBLE) buildMenuGrid()
+            } else handler.postDelayed(this, 16)
+        }
+    }
+
+    /** Pindah ke preset zoom dengan gerakan halus (bukan lompat). */
+    private fun animateZoomTo(target: Float) {
+        val c = caps ?: return
+        val to = target.coerceIn(c.minZoom, c.maxZoom)
+        zoomAnimator?.cancel()
+        zoomSpeed = 0f
+        val from = s.zoom
+        zoomAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 900
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                // interpolasi logaritmik agar kecepatan terasa rata
+                s.zoom = (from * Math.pow((to / from).toDouble(), f.toDouble())).toFloat()
+                zoomTarget = s.zoom
+                pushShot()
+                b.valLens.text = lensLabel()
+                b.zoomRocker.label = lensLabel()
+            }
+            start()
+        }
     }
 
     // ---------------------------------------------------------------- WB
@@ -1369,6 +1621,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.levelView.visibility = visible(s.level && !clean)
         b.histogram.visibility = visible(s.histogram && !clean)
         b.evRuler.visibility = visible(!clean)
+        b.zoomRocker.visibility = visible(!clean && (caps?.maxZoom ?: 1f) > (caps?.minZoom ?: 1f) + 0.01f)
+        b.zoomRocker.label = lensLabel()
         b.evRuler.setEv(
             when {
                 manual && s.meteredManual -> meteredEv()
