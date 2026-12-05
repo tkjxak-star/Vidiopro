@@ -36,12 +36,25 @@ class ZoomRockerView @JvmOverloads constructor(
     }
     private val rect = RectF()
 
+    /** Mode horizontal (W kiri, T kanan) bila lebih lebar daripada tinggi. */
+    private val horizontal get() = width > height
     private val top get() = 30f * d
     private val bottom get() = height - 30f * d
     private val mid get() = (top + bottom) / 2f
+    private val left get() = 12f * d
+    private val right get() = width - 12f * d
+    private val midX get() = (left + right) / 2f
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (horizontal) {
+            val cy = height / 2f
+            val th = 13f * d
+            rect.set(left - 4 * d, cy - th / 2, right + 4 * d, cy + th / 2)
+            canvas.drawRoundRect(rect, th / 2, th / 2, track)
+            canvas.drawCircle(midX + pos * (right - left) / 2f, cy, 8.5f * d, knob)
+            return
+        }
         val cx = width / 2f
         text.textSize = 13f * d
         canvas.drawText("T", cx, 18 * d, text)
@@ -59,7 +72,8 @@ class ZoomRockerView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                val raw = ((mid - event.y) / ((bottom - top) / 2f)).coerceIn(-1f, 1f)
+                val raw = (if (horizontal) (event.x - midX) / ((right - left) / 2f)
+                           else (mid - event.y) / ((bottom - top) / 2f)).coerceIn(-1f, 1f)
                 pos = raw
                 // zona mati kecil + kurva halus agar mudah zoom pelan
                 val dead = 0.08f

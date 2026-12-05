@@ -111,6 +111,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     private var focusB: Float? = null
     private var focusAnimator: ValueAnimator? = null
     private var tapLockPending = false
+    private var liveIso: Int? = null
+    private var liveExpNs: Long? = null
+    private var uiLocked = false
 
     // WB custom
     private var wbMeasuring = false
@@ -194,7 +197,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     override fun onResume() {
         super.onResume()
-        if (recorder == null) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        if (recorder == null && !rotLocked) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         hideSystemBars()
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -443,6 +446,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     override fun onLiveResult(result: LiveResult) {
         val c = caps ?: return
         if (s.isoAuto && result.iso != null && listKind != ListKind.ISO) b.valIso.text = "Auto"
+        if (result.iso != liveIso || result.exposureNs != liveExpNs) {
+            liveIso = result.iso
+            liveExpNs = result.exposureNs
+            updatePortParams()
+        }
         if (focusMode == FocusMode.CONTINUOUS && result.focusDiopter != null && c.minFocusDiopter > 0f) {
             if (b.pageFocus.visibility == View.VISIBLE) {
                 b.focusSlider.value = result.focusDiopter / c.minFocusDiopter
@@ -502,6 +510,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.tabMenu2.setOnClickListener { openMenu(2) }
         b.tabMenu3.setOnClickListener { openMenu(3) }
         b.zoomRocker.onSpeed = { v -> setZoomSpeed(v) }
+        setupPortraitControls()
         b.txtProject.setOnClickListener { openList(ListKind.PROJECTS) }
 
         b.listView.adapter = listAdapter
@@ -627,6 +636,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         for (p in listOf(b.pageGrid, b.pageList, b.pageFocus, b.pageWbCustom, b.pageMenu)) {
             p.visibility = if (p == page) View.VISIBLE else View.GONE
         }
+        // Potret: halaman selain grid tampil sebagai sheet di atas panel bawah
+        b.sheet?.visibility = if (page == b.pageGrid) View.GONE else View.VISIBLE
     }
 
     private fun showGridPage() {
@@ -989,6 +1000,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 MenuCell("m_iris", "Iris", irisLabel(), (c?.apertures?.size ?: 0) > 1),
                 MenuCell("m_hdr", "HDR", "Off", false),
                 MenuCell("m_fps", "FPS", "${s.fps}"),
+                MenuCell("m_pfps", "Project FPS", fpsText(s.projectFps)),
                 MenuCell("m_res", "Video format", format?.let { "${it.width}x${it.height}P" } ?: "—"),
                 MenuCell("m_slow", "Slow motion", if (s.fps > s.projectFps * 1.5f) "${fmt1(s.fps / s.projectFps)}x" else "Off"),
                 MenuCell("m_markers", "Markers", onOff(s.gridLines)),
@@ -1005,6 +1017,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 MenuCell("m_codec", "Codec", if (s.hevc) "H.265" else "H.264", CameraCatalog.hasEncoder(CameraCatalog.MIME_HEVC)),
                 MenuCell("m_face", "Face/Eye AF", onOff(s.faceAf), (c?.faceDetectMode ?: 0) != 0),
                 MenuCell("m_focus", "Focus", b.valFocus.text.toString()),
+                MenuCell("m_look", "Look", s.look),
             )
             else -> menuRows().filter { it.key != "stab" }.map { MenuCell(it.key, it.label, it.value ?: "") }
         }
@@ -1073,6 +1086,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             "m_shutter" -> ListKind.SHUTTER
             "m_ev" -> ListKind.EV
             "m_stab" -> ListKind.STAB
+            "m_pfps" -> ListKind.PROJECT_FPS
+            "m_look" -> ListKind.LOOK
             else -> null
         }
         if (list != null) {
@@ -1162,7 +1177,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             s.zoom = if (done) zoomTarget else next
             pushShot()
             b.valLens.text = lensLabel()
-            b.txtZoomMm.text = zoomMmText()
+            updateMm()
             if (done) {
                 zoomLoopRunning = false
                 if (b.pageMenu.visibility == View.VISIBLE) buildMenuGrid()
@@ -1187,7 +1202,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 zoomTarget = s.zoom
                 pushShot()
                 b.valLens.text = lensLabel()
-                b.txtZoomMm.text = zoomMmText()
+                updateMm()
             }
             start()
         }
@@ -1421,7 +1436,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             handler.post {
                 recorder = null
                 stopping = false
-                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                if (!rotLocked) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
                 b.txtTimecode.text = "00:00:00:00"
                 if (ok) {
                     toast("Tersimpan: Movies/CinemaVideoPro/${s.project}")
@@ -1629,7 +1644,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.histogram.visibility = visible(s.histogram && !clean)
         b.evRuler.visibility = visible(!clean)
         b.zoomRocker.alpha = if ((caps?.maxZoom ?: 1f) > (caps?.minZoom ?: 1f) + 0.01f) 1f else 0.3f
-        b.txtZoomMm.text = zoomMmText()
+        updateMm()
         b.evRuler.setEv(
             when {
                 manual && s.meteredManual -> meteredEv()
@@ -1654,7 +1669,130 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.txtRecLabel.setTextColor(if (rec) Color.WHITE else color(R.color.rec_red))
         b.txtRecLabel.text = if (rec) "STOP" else "REC"
 
+        updatePortrait()
         updateInfoStrip()
+    }
+
+    // ================================================================ potret (gaya Video Pro)
+
+    private fun setupPortraitControls() {
+        b.zoomRockerH?.onSpeed = { v -> setZoomSpeed(v) }
+        b.pShutter?.setOnClickListener { openList(ListKind.SHUTTER) }
+        b.pIso?.setOnClickListener { openList(ListKind.ISO) }
+        b.pAe?.setOnClickListener { openList(ListKind.EV) }
+        b.pWb?.setOnClickListener { openList(ListKind.WB) }
+        b.pPeaking?.setOnClickListener { s.peaking = !s.peaking; s.save(); updateUi() }
+        b.btnAuto?.setOnClickListener { toggleAllAuto() }
+        b.btnLock?.setOnClickListener {
+            uiLocked = !uiLocked
+            toast(if (uiLocked) "Layar dikunci — hanya REC yang aktif" else "Kunci dibuka")
+            updateUi()
+        }
+        b.btnRotLock?.setOnClickListener {
+            if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return@setOnClickListener }
+            rotLocked = !rotLocked
+            requestedOrientation = if (rotLocked) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            toast(if (rotLocked) "Rotasi layar dikunci" else "Rotasi layar otomatis")
+            updateUi()
+        }
+        b.btnLensId?.setOnClickListener { openList(ListKind.LENS) }
+        b.txtProjPort?.setOnClickListener { openList(ListKind.PROJECTS) }
+        b.btnMenuPort?.setOnClickListener { openMenu(s.menuTab) }
+        b.btnAfPort?.setOnClickListener { b.btnFocusAf.performClick() }
+        b.btnMfPort?.setOnClickListener {
+            if ((caps?.minFocusDiopter ?: 0f) <= 0f) { toast("Lensa ini fokus tetap (tidak bisa fokus manual)"); return@setOnClickListener }
+            if (focusMode != FocusMode.MANUAL) setManualFocus(sliderValue())
+            openFocusPage()
+        }
+    }
+
+    /** Auto On = ISO, shutter, WB auto dan AE ±0. Auto Off = manual dari nilai live, shutter 180°. */
+    private fun toggleAllAuto() {
+        val c = caps ?: return
+        val allAuto = s.isoAuto && s.shutterAuto && !s.awbCustom && s.awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO
+        if (allAuto) {
+            if (!c.manualSensor || highSpeed) {
+                toast(if (highSpeed) "ISO/shutter manual tidak tersedia di ${s.fps} fps" else "Kamera ini tidak mendukung ISO/shutter manual")
+                return
+            }
+            val r = c.isoRange
+            val iso = liveIso ?: s.iso
+            s.iso = if (r != null) iso.coerceIn(r.lower, r.upper) else iso
+            s.isoAuto = false
+            s.shutterAuto = false
+            s.shutterAngle = 180f
+        } else {
+            s.isoAuto = true
+            s.shutterAuto = true
+            s.awbCustom = false
+            s.awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+            s.ba = 0; s.gm = 0
+            s.evSteps = 0
+            applyWbTint()
+        }
+        s.save()
+        pushShot()
+        updateUi()
+    }
+
+    private fun updateMm() {
+        b.txtZoomMm.text = zoomMmText()
+        b.txtMmPort?.text = "${lens?.let { (it.eqFocal * s.zoom).roundToInt() } ?: "—"} mm"
+    }
+
+    private fun updatePortParams() {
+        if (b.pShutterV == null) return
+        val c = caps
+        val manual = isManual()
+        val shutterTxt = if (!s.shutterAuto && manual) "1/${(s.fps * 360f / s.shutterAngle).roundToInt()}"
+            else liveExpNs?.takeIf { it > 0 }?.let { "1/${(1e9 / it).roundToInt()}" } ?: "Auto"
+        val isoTxt = if (!s.isoAuto && manual) "${s.iso}" else liveIso?.toString() ?: "Auto"
+        b.pShutterV?.text = shutterTxt + if (s.shutterAuto || !manual) " A" else ""
+        b.pIsoV?.text = isoTxt + if (s.isoAuto || !manual) " A" else ""
+        b.pAeV?.text = if (c == null) "—" else if (manual) "M" else String.format(Locale.US, "%+.1f", s.evSteps * c.evStep)
+        b.pWbV?.text = if (s.awbCustom) "Custom" else awbShort(s.awbMode)
+        b.pPeakingV?.text = onOff(s.peaking)
+    }
+
+    private fun updatePortrait() {
+        if (b.sheet == null) return
+        val rec = recorder != null
+        val f = format
+        b.txtProjPort?.text = s.project
+        b.txtStby?.text = if (rec) "● REC" else "Stby"
+        b.txtStby?.setTextColor(if (rec) color(R.color.rec_red) else Color.WHITE)
+        b.txtFmt?.text = f?.let { val (w, h) = encodeSize(it); "${w}x${h}P" } ?: "—"
+        b.txtFps?.text = if (s.fps > s.projectFps * 1.5f) "${s.fps}→${fpsText(s.projectFps)}fps" else "${fpsText(s.projectFps)}fps"
+        val allAuto = s.isoAuto && s.shutterAuto && !s.awbCustom && s.awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO
+        b.btnAuto?.setTextColor(if (allAuto) color(R.color.accent_text) else Color.WHITE)
+        b.btnAuto?.text = if (allAuto) "Auto" else "Manual"
+        b.btnLock?.text = if (uiLocked) "Locked" else "Lock"
+        b.btnLock?.setTextColor(if (uiLocked) color(R.color.accent_text) else Color.WHITE)
+        b.btnRotLock?.setTextColor(if (rotLocked) color(R.color.accent_text) else Color.WHITE)
+        b.btnLensId?.text = lens?.let { "ID ${it.id}" } ?: "ID —"
+        val mf = focusMode == FocusMode.MANUAL
+        b.btnAfPort?.text = if (!mf) "▸ AF" else "AF"
+        b.btnMfPort?.text = if (mf) "▸ MF" else "MF"
+        b.btnAfPort?.setTextColor(color(if (!mf) R.color.accent_text else R.color.dim_text))
+        b.btnMfPort?.setTextColor(color(if (mf) R.color.accent_text else R.color.dim_text))
+        b.zoomRockerH?.alpha = if ((caps?.maxZoom ?: 1f) > (caps?.minZoom ?: 1f) + 0.01f) 1f else 0.3f
+        updateMm()
+        updatePortParams()
+    }
+
+    private val hitRect = android.graphics.Rect()
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (uiLocked) {
+            val x = ev.rawX.toInt()
+            val y = ev.rawY.toInt()
+            val allowed = listOfNotNull<View>(b.btnRecord, b.btnLock).any {
+                it.getGlobalVisibleRect(hitRect) && hitRect.contains(x, y)
+            }
+            if (!allowed) return true
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private val stabOrder = listOf(3, 1, 2, 0)
@@ -1779,5 +1917,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             )
         }
+    }
+
+    companion object {
+        /** Kunci rotasi dari tombol potret; bertahan selama proses berjalan. */
+        private var rotLocked = false
     }
 }
