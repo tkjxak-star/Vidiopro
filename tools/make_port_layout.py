@@ -34,6 +34,17 @@ def reindent(txt, frm, to):
     return "\n".join(out)
 
 preview = reindent(preview, 16, 12)
+# potret: penggaris EV di atas baris parameter, badge di bawah info kiri atas
+def sub_attr(txt, vid, old, new):
+    i = txt.index(f'android:id="@+id/{vid}"')
+    j = txt.index("/>", i)
+    seg = txt[i:j]
+    assert old in seg, (vid, old)
+    return txt[:i] + seg.replace(old, new, 1) + txt[j:]
+preview = sub_attr(preview, "evRuler", 'android:layout_margin="6dp"',
+    'android:layout_marginStart="8dp"\n                android:layout_marginBottom="58dp"')
+preview = sub_attr(preview, "txtBadge", 'android:layout_margin="6dp"',
+    'android:layout_marginStart="12dp"\n                android:layout_marginTop="150dp"')
 pages = reindent(pages, 12, 8)
 
 def param(pid, label, value):
@@ -222,6 +233,22 @@ out = f'''<?xml version="1.0" encoding="utf-8"?>
                     android:layout_width="96dp"
                     android:layout_height="22dp" />
             </LinearLayout>
+
+            <!-- pemberitahuan kecil (Lock dll.) -->
+            <TextView
+                android:id="@+id/txtNote"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="100dp"
+                android:background="@drawable/note_bg"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:visibility="gone" />
 
             <!-- bawah: parameter eksposur -->
             <LinearLayout

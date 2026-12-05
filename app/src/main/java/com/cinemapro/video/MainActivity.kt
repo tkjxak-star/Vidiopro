@@ -281,7 +281,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     /** Daftar Lens = semua Camera ID (utama, ultrawide, tele, macro, depan). */
     private fun buildLensChoices() {
-        lensChoices = lenses.map { LensChoice(it, 1f, it.title) }
+        // Nama lensa = focal ekuivalen (mis. "26mm · Wide (utama)"), kamera depan = "Depan"
+        val seen = mutableMapOf<String, Int>()
+        lensChoices = lenses.map {
+            val base = if (it.front) "Depan" else "${it.eqFocal}mm" + if (it.type.isNotEmpty()) " · ${it.type}" else ""
+            val n = (seen[base] ?: 0) + 1
+            seen[base] = n
+            LensChoice(it, 1f, if (n > 1) "$base ($n)" else base)
+        }
     }
 
     private fun openCamera() {
@@ -498,7 +505,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     /** Selisih eksposur terhadap abu-abu tengah 18% (untuk Metered manual). */
     private fun meteredEv(): Float {
         val lin = Math.pow(meanLuma.coerceAtLeast(0.002f).toDouble(), 2.2)
-        return (ln(lin / 0.18) / ln(2.0)).toFloat().coerceIn(-2f, 2f)
+        return (ln(lin / 0.18) / ln(2.0)).toFloat().coerceIn(-3f, 3f)
     }
 
     private fun isManual() = caps?.manualSensor == true && !highSpeed && (!s.isoAuto || !s.shutterAuto)
@@ -747,7 +754,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 } to list.indexOf(s.fps)
             }
             ListKind.LOOK -> Looks.names.map { Row(it) } to Looks.names.indexOf(s.look)
-            ListKind.LENS -> lensChoices.map { Row(it.label, it.lens.label) } to lensChoices.indexOfFirst {
+            ListKind.LENS -> lensChoices.map { Row(it.label, if (it.lens.aperture > 0f) String.format(Locale.US, "f%.1f", it.lens.aperture) else null) } to lensChoices.indexOfFirst {
                 it.lens.id == lens?.id
             }
             ListKind.ISO -> {
@@ -1715,7 +1722,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.btnAuto?.setOnClickListener { toggleAllAuto() }
         b.btnLock?.setOnClickListener {
             uiLocked = !uiLocked
-            toast(if (uiLocked) "Layar dikunci — hanya REC yang aktif" else "Kunci dibuka")
+            if (uiLocked && b.sheet?.visibility == View.VISIBLE) showGridPage()
+            showNote(if (uiLocked) "🔒 Terkunci · tekan Lock lagi untuk membuka" else "🔓 Kunci dibuka")
             updateUi()
         }
         b.btnRotLock?.setOnClickListener {
@@ -1800,7 +1808,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.btnLock?.text = if (uiLocked) "Locked" else "Lock"
         b.btnLock?.setTextColor(if (uiLocked) color(R.color.accent_text) else Color.WHITE)
         b.btnRotLock?.setTextColor(if (rotLocked) color(R.color.accent_text) else Color.WHITE)
-        b.btnLensId?.text = lens?.let { "ID ${it.id}" } ?: "ID —"
+        b.btnLensId?.text = lens?.let { if (it.front) "Depan" else "${it.eqFocal}mm" } ?: "—"
+        val lockAlpha = if (uiLocked) 0.3f else 1f
+        for (v in listOfNotNull<View>(b.pShutter, b.pIso, b.pAe, b.pWb, b.pPeaking, b.btnAuto,
+                b.btnRotLock, b.btnLensId, b.btnMenuPort, b.btnAfPort, b.btnMfPort)) v.alpha = lockAlpha
+        b.btnLock?.isSelected = uiLocked
         val mf = focusMode == FocusMode.MANUAL
         b.btnAfPort?.text = if (!mf) "▸ AF" else "AF"
         b.btnMfPort?.text = if (mf) "▸ MF" else "MF"
@@ -1817,12 +1829,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         if (uiLocked) {
             val x = ev.rawX.toInt()
             val y = ev.rawY.toInt()
-            val allowed = listOfNotNull<View>(b.btnRecord, b.btnLock).any {
-                it.getGlobalVisibleRect(hitRect) && hitRect.contains(x, y)
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                // Seperti Video Pro: pengaturan terkunci; REC, Grab, zoom, DISP dan Lock tetap aktif
+                lockGestureAllowed = listOfNotNull<View>(
+                    b.btnRecord, b.btnLock, b.btnGrab, b.btnDisp, b.zoomRockerH, b.zoomRocker
+                ).any { it.isShown && it.getGlobalVisibleRect(hitRect) && hitRect.contains(x, y) }
+                if (!lockGestureAllowed) showNote("🔒 Terkunci · tekan Lock lagi untuk membuka")
             }
-            if (!allowed) return true
+            if (!lockGestureAllowed) return true
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    private var lockGestureAllowed = false
+    private val hideNote = Runnable { b.txtNote?.visibility = View.GONE }
+
+    /** Pemberitahuan kecil di bawah viewfinder (potret); toast di landscape. */
+    private fun showNote(msg: String) {
+        val note = b.txtNote ?: run { toast(msg); return }
+        note.text = msg
+        note.visibility = View.VISIBLE
+        handler.removeCallbacks(hideNote)
+        handler.postDelayed(hideNote, 1500)
     }
 
     private fun orientationRequest() = when (s.orient) {

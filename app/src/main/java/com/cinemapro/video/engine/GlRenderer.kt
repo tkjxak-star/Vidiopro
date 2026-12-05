@@ -297,17 +297,27 @@ class GlRenderer {
         val hist = FloatArray(64)
         var sum = 0f
         val n = analysisW * analysisH
+        // pengukuran berbobot tengah: separuh area tengah dihitung 3x
+        var wsum = 0f
+        var wtot = 0f
+        val x0 = analysisW / 4; val x1 = analysisW * 3 / 4
+        val y0 = analysisH / 4; val y1 = analysisH * 3 / 4
         for (i in 0 until n) {
             val r = pixelBuf.get(i * 4).toInt() and 0xff
             val g = pixelBuf.get(i * 4 + 1).toInt() and 0xff
             val b = pixelBuf.get(i * 4 + 2).toInt() and 0xff
             val l = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
             sum += l
+            val px = i % analysisW
+            val py = i / analysisW
+            val wt = if (px in x0 until x1 && py in y0 until y1) 3f else 1f
+            wsum += l * wt
+            wtot += wt
             hist[(l * 63.99f).toInt().coerceIn(0, 63)] += 1f
         }
         val max = hist.maxOrNull()?.takeIf { it > 0 } ?: 1f
         for (i in hist.indices) hist[i] /= max
-        val mean = sum / n
+        val mean = if (wtot > 0f) wsum / wtot else sum / n
         val l = listener ?: return
         main.post { l.onAnalysis(hist, mean) }
     }
