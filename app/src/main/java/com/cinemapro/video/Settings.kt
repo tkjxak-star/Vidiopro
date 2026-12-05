@@ -37,7 +37,8 @@ class Settings(context: Context) {
     var aspectCrop = p.getBoolean("aspectCrop", false)
 
     var rackSeconds = p.getFloat("rack", 2f)
-    var stabiliser = p.getBoolean("stab", true)
+    /** 0 = Off, 1 = OIS saja, 2 = EIS saja, 3 = OIS + EIS. */
+    var stabMode = p.getInt("stabMode", if (p.getBoolean("stab", true)) 3 else 0)
     var meteredManual = p.getBoolean("metered", true)
     var frameLines = p.getBoolean("frameLines", true)
     var gridLines = p.getBoolean("grid", false)
@@ -76,7 +77,7 @@ class Settings(context: Context) {
             .putFloat("aspect", aspect)
             .putBoolean("aspectCrop", aspectCrop)
             .putFloat("rack", rackSeconds)
-            .putBoolean("stab", stabiliser)
+            .putInt("stabMode", stabMode)
             .putBoolean("metered", meteredManual)
             .putBoolean("frameLines", frameLines)
             .putBoolean("grid", gridLines)

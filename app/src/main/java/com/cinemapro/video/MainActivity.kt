@@ -76,7 +76,7 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity(), SensorEventListener,
     CameraController.Listener, GlRenderer.Listener, AudioEngine.LevelListener {
 
-    private enum class ListKind { RES, PROJECT_FPS, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, ASPECT, MENU, PROJECTS }
+    private enum class ListKind { STAB, RES, PROJECT_FPS, FPS, LOOK, LENS, ISO, SHUTTER, WB, EV, ASPECT, MENU, PROJECTS }
 
     private class Row(val label: String, val value: String? = null, val key: String = label)
 
@@ -355,7 +355,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         awbLock = s.awbCustom,
         awbMeasureCenter = wbMeasuring,
         torch = s.torch,
-        stabiliser = s.stabiliser,
+        ois = s.stabMode == 1 || s.stabMode == 3,
+        eis = s.stabMode == 2 || s.stabMode == 3,
         zoom = s.zoom,
         aperture = s.aperture,
         faceAf = s.faceAf,
@@ -653,6 +654,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             ListKind.EV -> "EV"
             ListKind.ASPECT -> "Aspect"
             ListKind.MENU -> "Menu"
+            ListKind.STAB -> "Stabilization"
             ListKind.PROJECTS -> "Open project"
         }
         b.btnListAuto.visibility = if (kind in listOf(ListKind.ISO, ListKind.SHUTTER, ListKind.WB, ListKind.EV, ListKind.ASPECT))
@@ -734,6 +736,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             ListKind.ASPECT -> aspectOptions.map { Row(it.second) } to
                 aspectOptions.indexOfFirst { abs(it.first - s.aspect) < 0.005f }
             ListKind.MENU -> menuRows() to -1
+            ListKind.STAB -> stabOrder.map { m ->
+                Row(stabLabel(m), if (stabAvailable(m)) null else "tidak didukung")
+            } to stabOrder.indexOf(s.stabMode)
             ListKind.PROJECTS -> {
                 val rows = listOf(Row("+  New project", key = "+new")) +
                     s.projects.sortedDescending().map { Row(it, key = it) }
@@ -747,7 +752,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         val list = mutableListOf<Row>()
         list += Row("Open project", "›", "project")
         list += Row("Cinema Library", "›", "library")
-        list += Row("Stabiliser", onOff(s.stabiliser), "stab")
+        list += Row("Stabiliser", stabLabel(s.stabMode), "stab")
         list += Row("Metered manual", onOff(s.meteredManual), "metered")
         list += Row("Frame lines", onOff(s.frameLines), "frame")
         list += Row("Grid lines", onOff(s.gridLines), "grid")
@@ -834,6 +839,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 s.aspect = aspectOptions.getOrNull(position)?.first ?: return
                 applyCrop()
             }
+            ListKind.STAB -> {
+                val m = stabOrder.getOrNull(position) ?: return
+                if (!stabAvailable(m)) {
+                    toast(if (m == 1 || m == 3) "Lensa ini tidak punya OIS" else "Kamera ini tidak punya EIS"); return
+                }
+                s.stabMode = m
+                s.save()
+                if (m >= 2) toast("EIS memotong sedikit tepi gambar untuk meredam goyangan")
+            }
             ListKind.MENU -> { onMenuPick(menuRows().getOrNull(position)?.key ?: return); return }
             ListKind.PROJECTS -> {
                 val key = buildRows(ListKind.PROJECTS).first.getOrNull(position)?.key ?: return
@@ -879,7 +893,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         when (key) {
             "project" -> { fromMenu = true; openList(ListKind.PROJECTS); return }
             "library" -> openGallery()
-            "stab" -> { s.stabiliser = !s.stabiliser; pushShot() }
+            "stab" -> { fromMenu = b.pageMenu.visibility == View.VISIBLE; openList(ListKind.STAB); return }
             "metered" -> s.meteredManual = !s.meteredManual
             "frame" -> s.frameLines = !s.frameLines
             "grid" -> s.gridLines = !s.gridLines
@@ -966,7 +980,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 MenuCell("m_slow", "Slow motion", if (s.fps > s.projectFps * 1.5f) "${fmt1(s.fps / s.projectFps)}x" else "Off"),
                 MenuCell("m_markers", "Markers", onOff(s.gridLines)),
                 MenuCell("m_light", "Video light", onOff(s.torch), c?.hasFlash == true && !highSpeed),
-                MenuCell("m_stab", "Stabilization", onOff(s.stabiliser)),
+                MenuCell("m_stab", "Stabilization", stabLabel(s.stabMode)),
                 MenuCell("m_aspect", "Aspect", if (s.aspect <= 0f) "Off" else aspectShort(s.aspect)),
             )
             2 -> listOf(
@@ -1045,6 +1059,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             "m_iso" -> ListKind.ISO
             "m_shutter" -> ListKind.SHUTTER
             "m_ev" -> ListKind.EV
+            "m_stab" -> ListKind.STAB
             else -> null
         }
         if (list != null) {
@@ -1063,7 +1078,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             "m_slow" -> toggleSlowMotion()
             "m_markers" -> s.gridLines = !s.gridLines
             "m_light" -> { s.torch = !s.torch; pushShot() }
-            "m_stab" -> { s.stabiliser = !s.stabiliser; pushShot() }
             "m_mic" -> onMenuPick("mic")
             "m_codec" -> onMenuPick("codec")
             "m_face" -> { s.faceAf = !s.faceAf; pushShot() }
@@ -1626,6 +1640,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.txtRecLabel.text = if (rec) "STOP" else "REC"
 
         updateInfoStrip()
+    }
+
+    private val stabOrder = listOf(3, 1, 2, 0)
+
+    private fun stabLabel(m: Int) = when (m) {
+        3 -> "OIS + EIS"
+        1 -> "OIS"
+        2 -> "EIS"
+        else -> "Off"
+    }
+
+    private fun stabAvailable(m: Int): Boolean {
+        val c = caps ?: return m == 0
+        return when (m) {
+            3 -> c.oisAvailable && c.eisAvailable
+            1 -> c.oisAvailable
+            2 -> c.eisAvailable
+            else -> true
+        }
     }
 
     private fun zoomMmText() = "${lens?.let { (it.eqFocal * s.zoom).roundToInt() } ?: "—"}\nmm"

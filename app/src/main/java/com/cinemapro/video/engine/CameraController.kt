@@ -41,7 +41,10 @@ data class ShotParams(
     /** true selama WB custom mengukur area tengah. */
     val awbMeasureCenter: Boolean = false,
     val torch: Boolean = false,
-    val stabiliser: Boolean = true,
+    /** Stabilisasi optik (lensa bergerak). */
+    val ois: Boolean = true,
+    /** Stabilisasi elektronik (crop digital). */
+    val eis: Boolean = true,
     val zoom: Float = 1f,
     /** 0 = bawaan lensa. */
     val aperture: Float = 0f,
@@ -313,14 +316,14 @@ class CameraController(private val context: Context) {
         if (!highSpeed) {
             b.set(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (p.stabiliser && c.eisAvailable) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                if (p.eis && c.eisAvailable) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
                 else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
             )
         }
         if (c.oisAvailable) {
             b.set(
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                if (p.stabiliser) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                if (p.ois) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
                 else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
             )
         }
