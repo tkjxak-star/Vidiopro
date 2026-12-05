@@ -18,18 +18,23 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Satu lensa / kamera fisik yang bisa dibuka aplikasi. */
+/** Satu kamera (Camera ID) yang bisa dibuka aplikasi. */
 data class LensSpec(
     val id: String,
     val front: Boolean,
     val eqFocal: Int,
     val aperture: Float,
+    /** Ultrawide / Wide / Tele / Macro / Depan / Multi. */
+    val type: String = "",
+    val megapixels: Float = 0f,
 ) {
     val label: String
         get() {
             val f = if (aperture > 0f) String.format(Locale.US, " f%.1f", aperture) else ""
-            return (if (front) "Depan " else "") + "${eqFocal}mm$f"
+            return "${eqFocal}mm$f"
         }
+    /** Untuk daftar Lens: "ID 2 · Ultrawide". */
+    val title: String get() = "ID $id · $type"
 }
 
 /** Ukuran video yang direkam (ukuran encoder). */
@@ -62,14 +67,30 @@ object CameraCatalog {
 
     val FPS_CANDIDATES = listOf(24, 25, 30, 48, 50, 60, 120, 240)
 
+    /**
+     * Semua Camera ID: yang diumumkan sistem, kamera fisik di dalam kamera logis (Android 9+),
+     * dan ID tersembunyi 0..9 yang dibuka sebagian HP (mis. Xiaomi: ultrawide/macro).
+     */
     fun lenses(context: Context): List<LensSpec> {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val result = mutableListOf<LensSpec>()
-        val ids = try {
-            manager.cameraIdList.toList()
+        val ids = LinkedHashSet<String>()
+        try {
+            ids += manager.cameraIdList
         } catch (e: Exception) {
-            emptyList()
         }
+        val logical = HashSet<String>()
+        if (Build.VERSION.SDK_INT >= 28) {
+            for (id in ids.toList()) {
+                try {
+                    val phys = manager.getCameraCharacteristics(id).physicalCameraIds
+                    if (phys.isNotEmpty()) logical += id
+                } catch (e: Exception) {
+                }
+            }
+        }
+        for (i in 0..9) ids += i.toString()
+
+        val raw = mutableListOf<Pair<LensSpec, Float>>() // spec + min focus diopter
         for (id in ids) {
             try {
                 val c = manager.getCameraCharacteristics(id)
@@ -84,13 +105,31 @@ object CameraCatalog {
                 } else 7.66f
                 val eq = (focal * 43.27f / diag).roundToInt().coerceIn(8, 400)
                 val ap = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull() ?: 0f
-                result += LensSpec(id, facing == CameraMetadata.LENS_FACING_FRONT, eq, ap)
+                val px = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                val mp = if (px != null) px.width * px.height / 1e6f else 0f
+                val minFocus = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                val front = facing == CameraMetadata.LENS_FACING_FRONT
+                raw += LensSpec(id, front, eq, ap, if (id in logical) "Multi" else "", mp) to minFocus
             } catch (e: Exception) {
-                // abaikan kamera yang tidak bisa dibaca
+                // ID tidak ada / tidak boleh dibuka
             }
         }
-        // Kamera belakang dulu (dari paling lebar), lalu depan
-        return result.sortedWith(compareBy<LensSpec> { it.front }.thenBy { it.eqFocal })
+        // Tentukan jenis lensa. Kamera utama = belakang dengan megapiksel terbesar.
+        val main = raw.filter { !it.first.front }.maxByOrNull { it.first.megapixels }?.first
+        val result = raw.map { (l, minFocus) ->
+            val type = when {
+                l.front -> "Depan"
+                l.type == "Multi" -> "Multi"
+                l == main -> "Wide (utama)"
+                main != null && l.eqFocal < main.eqFocal * 0.8f -> "Ultrawide"
+                main != null && l.eqFocal > main.eqFocal * 1.6f -> "Tele"
+                l.megapixels in 0.1f..5.5f && minFocus >= 10f -> "Macro"
+                l.megapixels in 0.1f..5.5f -> "Macro/Depth"
+                else -> "Wide"
+            }
+            l.copy(type = type)
+        }
+        return result.sortedWith(compareBy<LensSpec> { it.front }.thenBy { it.id.toIntOrNull() ?: 99 })
     }
 
     fun caps(context: Context, lens: LensSpec): CameraCaps {

@@ -29,7 +29,7 @@ class ZoomRockerView @JvmOverloads constructor(
     private var pos = 0f // -1..1, positif = ke atas (T)
     private val d = resources.displayMetrics.density
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 0, 0, 0) }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 255, 255, 255) }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(18, 18, 18) }
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 225, 0) }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(220, 255, 255, 255); textSize = 10f * d; textAlign = Paint.Align.CENTER
@@ -43,20 +43,15 @@ class ZoomRockerView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
-        rect.set(2 * d, 0f, width - 2 * d, height.toFloat())
-        canvas.drawRoundRect(rect, 10 * d, 10 * d, bg)
-        canvas.drawText("T", cx, 16 * d, text)
-        canvas.drawText("W", cx, height - 6 * d, text)
-        rect.set(cx - 3 * d, top, cx + 3 * d, bottom)
-        canvas.drawRoundRect(rect, 3 * d, 3 * d, track)
+        text.textSize = 13f * d
+        canvas.drawText("T", cx, 18 * d, text)
+        canvas.drawText("W", cx, height - 4 * d, text)
+        // jalur tebal membulat seperti tuas zoom kamera
+        val tw = 13f * d
+        rect.set(cx - tw / 2, top - 4 * d, cx + tw / 2, bottom + 4 * d)
+        canvas.drawRoundRect(rect, tw / 2, tw / 2, track)
         val y = mid - pos * (bottom - top) / 2f
-        canvas.drawCircle(cx, y, 8f * d, knob)
-        if (label.isNotEmpty()) {
-            canvas.save()
-            canvas.rotate(-90f, cx, mid)
-            canvas.drawText(label, cx, mid - 12 * d, text)
-            canvas.restore()
-        }
+        canvas.drawCircle(cx, y, 8.5f * d, knob)
     }
 
     @SuppressLint("ClickableViewAccessibility")

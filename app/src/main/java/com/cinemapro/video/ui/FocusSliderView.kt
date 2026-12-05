@@ -49,14 +49,15 @@ class FocusSliderView @JvmOverloads constructor(
 
     private val top get() = 22f * d
     private val bottom get() = height - 22f * d
-    private val trackX get() = 40f * d
+    private val trackX get() = 20f * d
 
     private fun yFor(v: Float) = top + (bottom - top) * v
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawText("∞", trackX - 14 * d, top - 6 * d, text)
-        canvas.drawText("Near", trackX - 30 * d, bottom + 16 * d, text)
+        text.textAlign = Paint.Align.CENTER
+        canvas.drawText("∞", trackX, top - 6 * d, text)
+        canvas.drawText("Near", trackX + 4 * d, bottom + 16 * d, text)
         canvas.drawLine(trackX, top, trackX, bottom, track)
 
         markA?.let { drawTag(canvas, it, "A") }
@@ -68,8 +69,8 @@ class FocusSliderView @JvmOverloads constructor(
 
     private fun drawTag(canvas: Canvas, v: Float, name: String) {
         val y = yFor(v)
-        val x0 = trackX + 14 * d
-        val w = 44 * d
+        val x0 = trackX + 12 * d
+        val w = minOf(40 * d, width - x0 - 2 * d)
         val h = 16 * d
         path.reset()
         path.moveTo(x0, y)

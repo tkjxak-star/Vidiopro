@@ -271,28 +271,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     // ================================================================ kamera
 
+    /** Daftar Lens = semua Camera ID (utama, ultrawide, tele, macro, depan). */
     private fun buildLensChoices() {
-        val list = mutableListOf<LensChoice>()
-        val back = lenses.filter { !it.front }
-        val main = back.minByOrNull { abs(it.eqFocal - 26) }
-        for (l in back) list += LensChoice(l, 1f, l.label)
-        if (main != null) {
-            try {
-                val c = CameraCatalog.caps(this, main)
-                val lo = c.minZoom
-                if (lo < 0.95f && back.none { it.eqFocal < main.eqFocal * 0.8f }) {
-                    list += LensChoice(main, lo, "${(main.eqFocal * lo).roundToInt()}mm  (${fmt1(lo)}x)")
-                }
-                for (z in listOf(2f, 3f, 5f)) {
-                    if (z <= c.maxZoom + 0.01f && back.none { abs(it.eqFocal - main.eqFocal * z) < main.eqFocal * 0.3f }) {
-                        list += LensChoice(main, z, "${(main.eqFocal * z).roundToInt()}mm  (${fmt1(z)}x)")
-                    }
-                }
-            } catch (e: Exception) {
-            }
-        }
-        lenses.filter { it.front }.forEach { list += LensChoice(it, 1f, it.label) }
-        lensChoices = list.sortedWith(compareBy<LensChoice> { it.lens.front }.thenBy { it.lens.eqFocal * it.zoom })
+        lensChoices = lenses.map { LensChoice(it, 1f, it.title) }
     }
 
     private fun openCamera() {
@@ -302,7 +283,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             return
         }
         val l = lenses.firstOrNull { it.id == s.lensId }
-            ?: lenses.filter { !it.front }.minByOrNull { abs(it.eqFocal - 26) }
+            ?: lenses.firstOrNull { it.type == "Wide (utama)" }
+            ?: lenses.firstOrNull { !it.front }
             ?: lenses.first()
         lens = l
         s.lensId = l.id
@@ -429,6 +411,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     override fun onCameraError(message: String) {
         toast(message)
+        val main = lenses.firstOrNull { it.type == "Wide (utama)" } ?: lenses.firstOrNull()
+        if (lens != null && main != null && lens?.id != main.id && !cameraReady) {
+            // Camera ID tersembunyi tidak boleh dibuka oleh HP ini: kembali ke kamera utama
+            toast("Camera ID ${lens?.id} dikunci oleh sistem HP — kembali ke kamera utama")
+            s.lensId = main.id
+            s.zoom = 1f
+            openCamera()
+            return
+        }
         if (highSpeed) {
             // sesi high-speed gagal: kembali ke 30 fps
             s.fps = 30
@@ -527,8 +518,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.btnFocusB.setOnClickListener { onFocusMark(isA = false) }
         b.btnFocusA.setOnLongClickListener { focusA = sliderValue(); toast("Titik A disimpan"); updateUi(); true }
         b.btnFocusB.setOnLongClickListener { focusB = sliderValue(); toast("Titik B disimpan"); updateUi(); true }
-        b.btnFocusFar.setOnClickListener { setManualFocus(sliderValue() - 0.02f) }
-        b.btnFocusNear.setOnClickListener { setManualFocus(sliderValue() + 0.02f) }
+        b.txtFocusBack.setOnClickListener { showGridPage() }
+        b.btnFocusMf.setOnClickListener { setManualFocus(sliderValue()) }
         b.btnFocusSpeed.setOnClickListener {
             val speeds = listOf(0.5f, 1f, 2f, 4f, 8f)
             s.rackSeconds = speeds[(speeds.indexOf(s.rackSeconds) + 1) % speeds.size]
@@ -716,8 +707,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 } to list.indexOf(s.fps)
             }
             ListKind.LOOK -> Looks.names.map { Row(it) } to Looks.names.indexOf(s.look)
-            ListKind.LENS -> lensChoices.map { Row(it.label) } to lensChoices.indexOfFirst {
-                it.lens.id == lens?.id && abs(it.zoom - s.zoom) < 0.05f
+            ListKind.LENS -> lensChoices.map { Row(it.label, it.lens.label) } to lensChoices.indexOfFirst {
+                it.lens.id == lens?.id
             }
             ListKind.ISO -> {
                 val o = isoOptions()
@@ -1144,7 +1135,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             s.zoom = if (done) zoomTarget else next
             pushShot()
             b.valLens.text = lensLabel()
-            b.zoomRocker.label = lensLabel()
+            b.txtZoomMm.text = zoomMmText()
             if (done) {
                 zoomLoopRunning = false
                 if (b.pageMenu.visibility == View.VISIBLE) buildMenuGrid()
@@ -1169,7 +1160,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 zoomTarget = s.zoom
                 pushShot()
                 b.valLens.text = lensLabel()
-                b.zoomRocker.label = lensLabel()
+                b.txtZoomMm.text = zoomMmText()
             }
             start()
         }
@@ -1235,13 +1226,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     // ---------------------------------------------------------------- fokus
 
     private fun openFocusPage() {
-        val c = caps ?: return
-        if (c.minFocusDiopter <= 0f) {
-            toast("Lensa ini fokus tetap (tidak bisa fokus manual)"); return
-        }
-        if (highSpeed) {
-            toast("Fokus manual tidak tersedia di ${s.fps} fps — ketuk layar untuk fokus"); return
-        }
+        if (caps == null) return
         showPage(b.pageFocus)
         updateUi()
     }
@@ -1255,6 +1240,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     private fun setManualFocus(v: Float) {
         val c = caps ?: return
+        if (c.minFocusDiopter <= 0f) { toast("Lensa ini fokus tetap (tidak bisa fokus manual)"); updateUi(); return }
+        if (highSpeed) { toast("Fokus manual tidak tersedia di ${s.fps} fps — ketuk layar untuk fokus"); updateUi(); return }
         focusAnimator?.cancel()
         focusMode = FocusMode.MANUAL
         focusDiopter = v.coerceIn(0f, 1f) * c.minFocusDiopter
@@ -1600,8 +1587,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             else -> "AF"
         }
         val afOn = focusMode == FocusMode.CONTINUOUS
-        b.btnFocusAf.isActivated = afOn
-        b.btnFocusAf.setTextColor(if (afOn) Color.BLACK else color(R.color.accent_text))
+        b.btnFocusAf.text = if (afOn || focusMode == FocusMode.LOCKED) "▸ AF" else "AF"
+        b.btnFocusMf.text = if (focusMode == FocusMode.MANUAL) "▸ MF" else "MF"
+        b.btnFocusAf.setTextColor(color(if (focusMode != FocusMode.MANUAL) R.color.accent_text else R.color.dim_text))
+        b.btnFocusMf.setTextColor(color(if (focusMode == FocusMode.MANUAL) R.color.accent_text else R.color.dim_text))
 
         // Viewfinder
         val clean = s.clean
@@ -1610,8 +1599,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.levelView.visibility = visible(s.level && !clean)
         b.histogram.visibility = visible(s.histogram && !clean)
         b.evRuler.visibility = visible(!clean)
-        b.zoomRocker.visibility = visible(!clean && (caps?.maxZoom ?: 1f) > (caps?.minZoom ?: 1f) + 0.01f)
-        b.zoomRocker.label = lensLabel()
+        b.zoomRocker.alpha = if ((caps?.maxZoom ?: 1f) > (caps?.minZoom ?: 1f) + 0.01f) 1f else 0.3f
+        b.txtZoomMm.text = zoomMmText()
         b.evRuler.setEv(
             when {
                 manual && s.meteredManual -> meteredEv()
@@ -1638,6 +1627,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
         updateInfoStrip()
     }
+
+    private fun zoomMmText() = "${lens?.let { (it.eqFocal * s.zoom).roundToInt() } ?: "—"}\nmm"
 
     private fun lensLabel(): String {
         val l = lens ?: return "—"
