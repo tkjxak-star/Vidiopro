@@ -194,6 +194,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     override fun onResume() {
         super.onResume()
+        if (recorder == null) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         hideSystemBars()
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -383,13 +384,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         controller.extraRotation = extra
     }
 
-    /** Ukuran video yang direkam (memperhitungkan crop rasio sinema). */
+    /** Layar potret = video vertikal (lebar dan tinggi ditukar). */
+    private fun isPortrait() =
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+
+    /** Ukuran penuh frame keluaran (sebelum crop rasio). */
+    private fun fullSize(f: FormatOption): Pair<Int, Int> =
+        if (isPortrait()) f.height to f.width else f.width to f.height
+
+    /** Ukuran video yang direkam (memperhitungkan crop rasio sinema dan orientasi). */
     private fun encodeSize(f: FormatOption): Pair<Int, Int> {
+        val (fw, fh) = fullSize(f)
+        val fa = fw.toFloat() / fh
         val r = s.aspect
-        if (!s.aspectCrop || r <= 0f || abs(r - f.aspect) < 0.01f) return f.width to f.height
-        val size = if (r > f.aspect) f.width to align16(f.width / r) else align16(f.height * r) to f.height
+        if (!s.aspectCrop || r <= 0f || abs(r - fa) < 0.01f) return fw to fh
+        val size = if (r > fa) fw to align16(fw / r) else align16(fh * r) to fh
         return if (CameraCatalog.encoderSupports(mime(), size.first, size.second, minOf(s.fps, 60))) size
-        else f.width to f.height
+        else fw to fh
     }
 
     private fun align16(v: Float) = ((v / 16f).roundToInt() * 16).coerceAtLeast(16)
@@ -397,7 +408,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     private fun applyCrop() {
         val f = format ?: return
         val (w, h) = encodeSize(f)
-        val crop = floatArrayOf(w.toFloat() / f.width, h.toFloat() / f.height)
+        val (fw, fh) = fullSize(f)
+        val crop = floatArrayOf(w.toFloat() / fw, h.toFloat() / fh)
         renderer.previewCrop = crop
         renderer.encoderCrop = crop
         b.previewFrame.ratio = w.toFloat() / h
@@ -590,8 +602,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         // titik di frame penuh kamera (preview bisa ter-crop)
         val f = format ?: return
         val (ew, eh) = encodeSize(f)
-        val sx = ew.toFloat() / f.width
-        val sy = eh.toFloat() / f.height
+        val (fw, fh) = fullSize(f)
+        val sx = ew.toFloat() / fw
+        val sy = eh.toFloat() / fh
         val nx = (1f - sx) / 2f + sx * (x / w)
         val ny = (1f - sy) / 2f + sy * (y / h)
         focusAnimator?.cancel()
@@ -1393,6 +1406,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             return
         }
         recorder = r
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
         if (r.slowFactor > 1f) toast("S&Q: slow motion ${fmt1(r.slowFactor)}x (tanpa audio)")
         updateUi()
     }
@@ -1407,6 +1421,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             handler.post {
                 recorder = null
                 stopping = false
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
                 b.txtTimecode.text = "00:00:00:00"
                 if (ok) {
                     toast("Tersimpan: Movies/CinemaVideoPro/${s.project}")
@@ -1565,7 +1580,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.txtProject.text = s.project
         b.valRes.text = f?.let {
             val (w, h) = encodeSize(it)
-            if (w != it.width || h != it.height) "${it.label}*" else it.label
+            if ((w to h) != fullSize(it)) "${it.label}*" else it.label
         } ?: "—"
         b.valProjectFps.text = fpsText(s.projectFps)
         b.valFps.text = "${s.fps}"

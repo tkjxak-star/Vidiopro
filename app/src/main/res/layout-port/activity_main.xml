@@ -1,0 +1,665 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/pane">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- ===================== KIRI: viewfinder + strip info ===================== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:background="@color/black">
+
+                <com.cinemapro.video.ui.AspectFrameLayout
+                    android:id="@+id/previewFrame"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center">
+
+                    <TextureView
+                        android:id="@+id/previewView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <com.cinemapro.video.ui.GridOverlayView
+                        android:id="@+id/gridView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <com.cinemapro.video.ui.LevelView
+                        android:id="@+id/levelView"
+                        android:layout_width="200dp"
+                        android:layout_height="44dp"
+                        android:layout_gravity="center" />
+
+                    <com.cinemapro.video.ui.HistogramView
+                        android:id="@+id/histogram"
+                        android:layout_width="110dp"
+                        android:layout_height="50dp"
+                        android:layout_gravity="top|end"
+                        android:layout_margin="6dp" />
+
+                    <com.cinemapro.video.ui.EvRulerView
+                        android:id="@+id/evRuler"
+                        android:layout_width="150dp"
+                        android:layout_height="24dp"
+                        android:layout_gravity="bottom|start"
+                        android:layout_margin="6dp" />
+
+                    <TextView
+                        android:id="@+id/txtBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_margin="6dp"
+                        android:background="#99000000"
+                        android:paddingStart="6dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="6dp"
+                        android:paddingBottom="2dp"
+                        android:textColor="@color/accent_text"
+                        android:textSize="10sp"
+                        android:visibility="gone" />
+
+                    <View
+                        android:id="@+id/recBorder"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/rec_border"
+                        android:visibility="gone" />
+                </com.cinemapro.video.ui.AspectFrameLayout>
+            </FrameLayout>
+
+            <!-- Strip info bawah -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="84dp"
+                android:orientation="vertical"
+                android:paddingStart="6dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="4dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <com.cinemapro.video.ui.AudioMeterView
+                        android:id="@+id/audioMeter"
+                        android:layout_width="64dp"
+                        android:layout_height="22dp"
+                        android:layout_marginEnd="8dp" />
+
+                    <TextView
+                        android:id="@+id/txtTimecode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:fontFamily="monospace"
+                        android:text="00:00:00:00"
+                        android:textColor="@color/white"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:orientation="vertical">
+                        <TextView style="@style/InfoTitle" android:text="HDR" />
+                        <TextView android:id="@+id/infoMode" style="@style/InfoValue" android:text="Off" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:orientation="vertical">
+                        <TextView style="@style/InfoTitle" android:text="Codec" />
+                        <TextView android:id="@+id/infoFormat" style="@style/InfoValue" android:text="H.264" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:orientation="vertical">
+                        <TextView style="@style/InfoTitle" android:text="Bat." />
+                        <TextView android:id="@+id/infoBattery" style="@style/InfoValue" android:text="—" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:orientation="vertical">
+                        <TextView style="@style/InfoTitle" android:text="Mem." />
+                        <TextView android:id="@+id/infoMem" style="@style/InfoValue" android:text="—" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView style="@style/InfoTitle" android:text="Level" />
+                        <com.cinemapro.video.ui.LevelView
+                            android:id="@+id/levelMini"
+                            android:layout_width="48dp"
+                            android:layout_height="14dp" />
+                    </LinearLayout>
+
+                    <Space
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/btnDisp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="26dp"
+                        android:background="@color/black"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="DISP"
+                        android:textColor="@color/accent_text"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnFiles"
+                        android:layout_width="96dp"
+                        android:layout_height="32dp"
+                        android:background="@color/black"
+                        android:gravity="center"
+                        android:text="All files"
+                        android:textColor="@color/accent_text"
+                        android:textSize="11sp" />
+
+                    <ImageView
+                        android:id="@+id/imgThumb"
+                        android:layout_width="54dp"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="2dp"
+                        android:background="#FF222222"
+                        android:contentDescription="Klip terakhir"
+                        android:scaleType="centerCrop" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- ===================== KANAN: panel kontrol ===================== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="340dp"
+            android:orientation="vertical"
+            android:padding="4dp">
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <!-- Halaman 1: grid parameter -->
+                <LinearLayout
+                    android:id="@+id/pageGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical">
+
+                    <LinearLayout style="@style/PanelHeader">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:text="Project"
+                            android:textColor="@color/dim_text"
+                            android:textSize="10sp" />
+                        <TextView
+                            android:id="@+id/txtProject"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="2026-12-04"
+                            android:textColor="@color/white"
+                            android:textSize="12sp" />
+                        <TextView
+                            android:id="@+id/btnMenu"
+                            android:layout_width="32dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:text="☰"
+                            android:textColor="@color/accent_text"
+                            android:textSize="18sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:orientation="horizontal">
+                        <LinearLayout android:id="@+id/cellRes" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Resolution" />
+                            <TextView android:id="@+id/valRes" style="@style/CellValue" />
+                        </LinearLayout>
+                        <LinearLayout android:id="@+id/cellProjectFps" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Project FPS" />
+                            <TextView android:id="@+id/valProjectFps" style="@style/CellValue" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout style="@style/PanelHeader" android:layout_height="22dp">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="24dp"
+                            android:text="Clip"
+                            android:textColor="@color/dim_text"
+                            android:textSize="10sp" />
+                        <TextView
+                            android:id="@+id/txtClip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="001"
+                            android:textColor="@color/white"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginBottom="2dp"
+                        android:orientation="horizontal">
+                        <LinearLayout android:id="@+id/cellLook" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Look" />
+                            <TextView android:id="@+id/valLook" style="@style/CellValue" />
+                        </LinearLayout>
+                        <LinearLayout android:id="@+id/cellFps" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="FPS" />
+                            <TextView android:id="@+id/valFps" style="@style/CellValue" android:textColor="@color/white" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginBottom="2dp"
+                        android:orientation="horizontal">
+                        <LinearLayout android:id="@+id/cellLens" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Lens" />
+                            <TextView android:id="@+id/valLens" style="@style/CellValue" android:textColor="@color/white" />
+                        </LinearLayout>
+                        <LinearLayout android:id="@+id/cellIso" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="ISO" />
+                            <TextView android:id="@+id/valIso" style="@style/CellValue" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginBottom="2dp"
+                        android:orientation="horizontal">
+                        <LinearLayout android:id="@+id/cellWb" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="WB" />
+                            <TextView android:id="@+id/valWb" style="@style/CellValue" />
+                        </LinearLayout>
+                        <LinearLayout android:id="@+id/cellShutter" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Shutter" />
+                            <TextView android:id="@+id/valShutter" style="@style/CellValue" android:textColor="@color/white" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:orientation="horizontal">
+                        <LinearLayout android:id="@+id/cellFocus" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Focus" />
+                            <TextView android:id="@+id/valFocus" style="@style/CellValue" />
+                        </LinearLayout>
+                        <LinearLayout android:id="@+id/cellAspect" style="@style/Cell">
+                            <TextView style="@style/CellTitle" android:text="Aspect" />
+                            <TextView android:id="@+id/valAspect" style="@style/CellValue" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Halaman 2: daftar pilihan (ISO, shutter, WB, dll) dan menu -->
+                <LinearLayout
+                    android:id="@+id/pageList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout style="@style/PanelHeader">
+                        <TextView
+                            android:id="@+id/txtListTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center_vertical"
+                            android:text="‹  ISO"
+                            android:textColor="@color/white"
+                            android:textSize="13sp" />
+                        <TextView
+                            android:id="@+id/btnListAuto"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:text="Auto"
+                            android:textColor="@color/accent_text"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <ListView
+                        android:id="@+id/listView"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:background="@color/black"
+                        android:divider="@null"
+                        android:scrollbars="none" />
+
+                    <LinearLayout
+                        android:id="@+id/wbExtras"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="2dp"
+                        android:visibility="gone">
+                        <TextView
+                            android:id="@+id/txtBa"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="B/A  0"
+                            android:textColor="@color/dim_text"
+                            android:textSize="9sp" />
+                        <SeekBar
+                            android:id="@+id/seekBa"
+                            android:layout_width="match_parent"
+                            android:layout_height="22dp"
+                            android:max="18"
+                            android:progress="9"
+                            android:progressBackgroundTint="#FFFF7A1A"
+                            android:progressTint="#FF2E6BFF"
+                            android:thumbTint="#FFDDDDDD" />
+                        <TextView
+                            android:id="@+id/txtGm"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="G/M  0"
+                            android:textColor="@color/dim_text"
+                            android:textSize="9sp" />
+                        <SeekBar
+                            android:id="@+id/seekGm"
+                            android:layout_width="match_parent"
+                            android:layout_height="22dp"
+                            android:max="18"
+                            android:progress="9"
+                            android:progressBackgroundTint="#FFD02CD0"
+                            android:progressTint="#FF2EC24A"
+                            android:thumbTint="#FFDDDDDD" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Halaman Menu 1 / 2 / 3 -->
+                <LinearLayout
+                    android:id="@+id/pageMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+                    <LinearLayout style="@style/PanelHeader" android:layout_height="34dp">
+                        <TextView
+                            android:id="@+id/btnMenuClose"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:paddingEnd="10dp"
+                            android:text="✕"
+                            android:textColor="@color/accent_text"
+                            android:textSize="16sp" />
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Menu"
+                            android:textColor="@color/white"
+                            android:textSize="14sp" />
+                        <TextView android:id="@+id/tabMenu1" style="@style/MenuTab" android:text="1" />
+                        <TextView android:id="@+id/tabMenu2" style="@style/MenuTab" android:text="2" />
+                        <TextView android:id="@+id/tabMenu3" style="@style/MenuTab" android:text="3" />
+                    </LinearLayout>
+                    <ScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:scrollbars="none">
+                        <LinearLayout
+                            android:id="@+id/menuGrid"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </ScrollView>
+                </LinearLayout>
+
+                <!-- Halaman WB custom -->
+                <LinearLayout
+                    android:id="@+id/pageWbCustom"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@color/panel"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:padding="8dp"
+                        android:text="WB custom"
+                        android:textColor="@color/white"
+                        android:textSize="13sp" />
+                    <TextView
+                        android:id="@+id/txtWbCustomInfo"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="Atur WB sesuai area tengah layar.\nArahkan kotak ke objek putih/abu-abu lalu tekan Set."
+                        android:textColor="@color/dim_text"
+                        android:textSize="11sp" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView android:id="@+id/btnWbCancel" style="@style/SmallButton" android:text="Cancel" android:textStyle="normal" />
+                        <TextView android:id="@+id/btnWbSet" style="@style/SmallButton" android:layout_marginEnd="0dp" android:text="Set" android:textStyle="normal" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Halaman 3: Focus + Zoom (gaya panel kamera) -->
+                <LinearLayout
+                    android:id="@+id/pageFocus"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@color/panel"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout style="@style/PanelHeader">
+                        <TextView
+                            android:id="@+id/txtFocusBack"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center_vertical"
+                            android:text="‹  Focus / Zoom"
+                            android:textColor="@color/white"
+                            android:textSize="13sp" />
+                        <TextView
+                            android:id="@+id/txtFocusValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="AF"
+                            android:textColor="@color/accent_text"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="42dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center_vertical"
+                            android:orientation="vertical">
+                            <TextView
+                                android:id="@+id/btnFocusAf"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:gravity="center_vertical|end"
+                                android:text="▸ AF"
+                                android:textColor="@color/accent_text"
+                                android:textSize="14sp" />
+                            <TextView
+                                android:id="@+id/btnFocusMf"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:gravity="center_vertical|end"
+                                android:text="MF"
+                                android:textColor="@color/dim_text"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <com.cinemapro.video.ui.FocusSliderView
+                            android:id="@+id/focusSlider"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/txtZoomMm"
+                            android:layout_width="38dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:text="24\nmm"
+                            android:textColor="@color/white"
+                            android:textSize="13sp" />
+
+                        <com.cinemapro.video.ui.ZoomRockerView
+                            android:id="@+id/zoomRocker"
+                            android:layout_width="40dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="4dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:orientation="horizontal">
+                        <TextView android:id="@+id/btnFocusA" style="@style/SmallButton" android:text="A" />
+                        <TextView android:id="@+id/btnFocusB" style="@style/SmallButton" android:text="B" />
+                        <TextView android:id="@+id/btnFocusSpeed" style="@style/SmallButton" android:layout_weight="0.7" android:text="⚙" />
+                        <TextView android:id="@+id/btnFocusOk" style="@style/SmallButton" android:layout_marginEnd="0dp" android:text="OK" android:textStyle="normal" />
+                    </LinearLayout>
+                </LinearLayout>
+
+            </FrameLayout>
+
+            <!-- Grab + REC -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingEnd="4dp">
+
+                <TextView
+                    android:id="@+id/btnGrab"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/pill_bg"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="⛶  Grab"
+                    android:textColor="@color/white"
+                    android:textSize="12sp" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <FrameLayout
+                    android:layout_width="64dp"
+                    android:layout_height="64dp">
+
+                    <View
+                        android:id="@+id/btnRecord"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/btn_record"
+                        android:clickable="true"
+                        android:contentDescription="Rekam"
+                        android:focusable="true" />
+
+                    <TextView
+                        android:id="@+id/txtRecLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:text="REC"
+                        android:textColor="@color/rec_red"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </FrameLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtMessage"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/panel_bg"
+        android:gravity="center"
+        android:padding="16dp"
+        android:text="@string/permission_needed"
+        android:textColor="@color/white"
+        android:visibility="gone" />
+</FrameLayout>
