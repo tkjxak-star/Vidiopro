@@ -131,6 +131,19 @@ class GalleryActivity : AppCompatActivity() {
     private lateinit var top: View
     private lateinit var btnFull: TextView
     private var videoAspect = 0f
+    private var videoW = 0
+    private var videoH = 0
+    private lateinit var btnRotateFs: TextView
+    private lateinit var btnFill: TextView
+    private val prefs by lazy { getSharedPreferences("cvp", MODE_PRIVATE) }
+    /** Layar penuh untuk video landscape: true = putar ke landscape, false = tetap potret. */
+    private var fsRotate: Boolean
+        get() = prefs.getBoolean("galFsRotate", true)
+        set(v) { prefs.edit().putBoolean("galFsRotate", v).apply() }
+    /** true = isi layar (potong tepi), false = pas (seluruh gambar terlihat). */
+    private var fsFill: Boolean
+        get() = prefs.getBoolean("galFsFill", false)
+        set(v) { prefs.edit().putBoolean("galFsFill", v).apply() }
 
     override fun onResume() {
         super.onResume()
@@ -284,7 +297,32 @@ class GalleryActivity : AppCompatActivity() {
             contentDescription = "Layar penuh"
             setOnClickListener { setFullscreen(!fullscreen) }
         }
+        btnRotateFs = text("⟳", 18f, accent).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Putar / tetap potret"
+            visibility = View.GONE
+            setOnClickListener {
+                fsRotate = !fsRotate
+                toast(if (fsRotate) "Layar penuh: diputar ke landscape" else "Layar penuh: tetap potret")
+                setFullscreen(true)
+            }
+        }
+        bottom.addView(btnRotateFs, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
+        btnFill = text("Pas", 13f, accent).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Pas / isi layar"
+            visibility = View.GONE
+            setOnClickListener {
+                fsFill = !fsFill
+                applyVideoScale()
+                text = if (fsFill) "Isi" else "Pas"
+            }
+        }
+        bottom.addView(btnFill, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
         bottom.addView(btnFull, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT))
+        viewer.addOnLayoutChangeListener { _, l, t, r, bt, ol, ot, or_, ob ->
+            if (r - l != or_ - ol || bt - t != ob - ot) viewer.post { applyVideoScale() }
+        }
         box.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         controls = box
         viewer.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -465,6 +503,9 @@ class GalleryActivity : AppCompatActivity() {
             videoView.setOnPreparedListener { mp ->
                 seek.max = mp.duration
                 videoAspect = if (mp.videoHeight > 0) mp.videoWidth.toFloat() / mp.videoHeight else 0f
+                videoW = mp.videoWidth
+                videoH = mp.videoHeight
+                applyVideoScale()
                 if (fullscreen) setFullscreen(true)
                 videoView.start()
                 main.postDelayed({ if (videoView.isPlaying) controls.visibility = View.GONE }, 2500)
@@ -488,15 +529,39 @@ class GalleryActivity : AppCompatActivity() {
         fullscreen = on
         requestedOrientation = when {
             !on -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            current?.video == true && videoAspect >= 1f -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            current?.video == true && videoAspect >= 1f ->
+                if (fsRotate) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             current?.video == true && videoAspect > 0f -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
         top.visibility = if (on) View.GONE else View.VISIBLE
+        val vid = current?.video == true
+        btnRotateFs.visibility = if (on && vid && videoAspect >= 1f) View.VISIBLE else View.GONE
+        btnFill.visibility = if (on && vid) View.VISIBLE else View.GONE
+        btnFill.text = if (fsFill) "Isi" else "Pas"
+        applyVideoScale()
         btnFull.text = if (on) "✕⛶" else "⛶"
         btnFull.textSize = if (on) 15f else 20f
         if (on) main.postDelayed({ if (fullscreen && videoView.isPlaying) controls.visibility = View.GONE }, 1500)
         else controls.visibility = View.VISIBLE
+    }
+
+    /** Pas = seluruh video terlihat; Isi (hanya layar penuh) = memenuhi layar, tepi terpotong. */
+    private fun applyVideoScale() {
+        val lp = videoView.layoutParams as FrameLayout.LayoutParams
+        val pw = viewer.width
+        val ph = viewer.height
+        if (fullscreen && fsFill && videoW > 0 && videoH > 0 && pw > 0 && ph > 0) {
+            val sc = maxOf(pw.toFloat() / videoW, ph.toFloat() / videoH)
+            lp.width = (videoW * sc).roundToInt()
+            lp.height = (videoH * sc).roundToInt()
+        } else {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        lp.gravity = Gravity.CENTER
+        videoView.layoutParams = lp
     }
 
     private fun closeViewer() {
