@@ -1506,26 +1506,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     }
 
     private fun openLastVideo() {
-        val uri = lastVideo ?: run { toast("Belum ada klip"); return }
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (e: ActivityNotFoundException) {
-            toast("Tidak ada aplikasi pemutar video")
-        } catch (e: Exception) {
-            toast("Tidak bisa membuka klip")
-        }
+        if (recorder != null) { toast("Hentikan rekaman dulu"); return }
+        val uri = lastVideo ?: run { openGallery(); return }
+        startActivity(Intent(this, GalleryActivity::class.java)
+            .putExtra(GalleryActivity.EXTRA_OPEN_URI, uri.toString()))
     }
 
+    /** Galeri bawaan aplikasi (All files / Cinema Library). */
     private fun openGallery() {
-        try {
-            startActivity(
-                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: ActivityNotFoundException) {
-            openLastVideo()
-        }
+        if (recorder != null) { toast("Hentikan rekaman dulu"); return }
+        startActivity(Intent(this, GalleryActivity::class.java))
     }
 
     // ================================================================ sensor level
