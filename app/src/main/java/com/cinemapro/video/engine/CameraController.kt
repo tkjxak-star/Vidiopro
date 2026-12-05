@@ -58,6 +58,9 @@ data class LiveResult(
     val afState: Int?,
     val aeState: Int?,
     val faces: Int = 0,
+    /** Mode yang benar-benar dijalankan HP (dari CaptureResult). */
+    val oisOn: Boolean? = null,
+    val eisOn: Boolean? = null,
 )
 
 /** Kamera Camera2: sesi normal atau sesi high-speed (120/240 fps). */
@@ -316,8 +319,13 @@ class CameraController(private val context: Context) {
         if (!highSpeed) {
             b.set(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (p.eis && c.eisAvailable) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                when {
+                    !p.eis -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                    // paling kuat & berlaku untuk stream preview (= stream rekaman kita)
+                    c.previewStabAvailable -> 2 /* PREVIEW_STABILIZATION */
+                    c.eisAvailable -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                    else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                }
             )
         }
         if (c.oisAvailable) {
@@ -418,7 +426,13 @@ class CameraController(private val context: Context) {
             }
             // Laporan ke UI ~10x per detik saja
             if (++resultCounter % maxOf(1, fps / 10) == 0) {
-                val r = LiveResult(iso, exp, focus, af, ae, faceCount)
+                val ois = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
+                val eis = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                val r = LiveResult(
+                    iso, exp, focus, af, ae, faceCount,
+                    oisOn = ois?.let { it == CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON },
+                    eisOn = eis?.let { it != CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF },
+                )
                 post { it.onLiveResult(r) }
             }
         }

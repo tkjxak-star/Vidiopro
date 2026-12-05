@@ -114,6 +114,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     private var liveIso: Int? = null
     private var liveExpNs: Long? = null
     private var uiLocked = false
+    private var oisActual: Boolean? = null
+    private var eisActual: Boolean? = null
+    private var stabWarned = false
 
     // WB custom
     private var wbMeasuring = false
@@ -446,6 +449,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     override fun onLiveResult(result: LiveResult) {
         val c = caps ?: return
         if (s.isoAuto && result.iso != null && listKind != ListKind.ISO) b.valIso.text = "Auto"
+        if (result.oisOn != oisActual || result.eisOn != eisActual) {
+            oisActual = result.oisOn
+            eisActual = result.eisOn
+            val wantOis = (s.stabMode == 1 || s.stabMode == 3) && c.oisAvailable
+            if (wantOis && result.oisOn == false && !stabWarned) {
+                stabWarned = true
+                toast("HP menolak OIS di mode ini (lensa/fps sekarang)")
+            }
+            updateUi()
+        }
         if (result.iso != liveIso || result.exposureNs != liveExpNs) {
             liveIso = result.iso
             liveExpNs = result.exposureNs
@@ -870,7 +883,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
                 }
                 s.stabMode = m
                 s.save()
-                if (m >= 2) toast("EIS memotong sedikit tepi gambar untuk meredam goyangan")
+                stabWarned = false
+                pushShot()
+                if (m >= 2) toast(
+                    if (caps?.previewStabAvailable == true) "EIS kuat (preview stabilization) aktif — tepi gambar sedikit terpotong"
+                    else "EIS memotong sedikit tepi gambar untuk meredam goyangan"
+                )
             }
             ListKind.MENU -> { onMenuPick(menuRows().getOrNull(position)?.key ?: return); return }
             ListKind.PROJECTS -> {
@@ -1659,6 +1677,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         val badge = mutableListOf<String>()
         if (s.fps > s.projectFps * 1.5f) badge += "S&Q ${s.fps}→${fpsText(s.projectFps)}"
         if (s.aeLock) badge += "AE-L"
+        val stab = listOfNotNull(if (oisActual == true) "OIS" else null, if (eisActual == true) "EIS" else null)
+        if (stab.isNotEmpty()) badge += "✋" + stab.joinToString("+")
         if (s.peaking) badge += "PEAK"
         b.txtBadge.text = badge.joinToString("   ")
         b.txtBadge.visibility = visible(badge.isNotEmpty() && !clean)
@@ -1807,9 +1827,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     private fun stabAvailable(m: Int): Boolean {
         val c = caps ?: return m == 0
         return when (m) {
-            3 -> c.oisAvailable && c.eisAvailable
+            3 -> c.oisAvailable && (c.eisAvailable || c.previewStabAvailable)
             1 -> c.oisAvailable
-            2 -> c.eisAvailable
+            2 -> c.eisAvailable || c.previewStabAvailable
             else -> true
         }
     }

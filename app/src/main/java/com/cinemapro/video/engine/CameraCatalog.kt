@@ -218,6 +218,13 @@ class CameraCaps(val lens: LensSpec, val chars: CameraCharacteristics) {
     val eisAvailable: Boolean =
         chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
             ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+    /**
+     * Preview stabilization (Android 13+): menstabilkan stream preview, yang juga
+     * kami pakai untuk merekam. EIS mode ON biasa sering hanya berlaku di stream rekaman HAL.
+     */
+    val previewStabAvailable: Boolean = Build.VERSION.SDK_INT >= 33 &&
+        chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+            ?.contains(2 /* CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION */) == true
     val oisAvailable: Boolean =
         chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
