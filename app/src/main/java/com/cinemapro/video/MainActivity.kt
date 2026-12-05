@@ -1735,6 +1735,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             updateUi()
         }
         b.btnLensId?.setOnClickListener { openList(ListKind.LENS) }
+        b.btnSwitchCam?.setOnClickListener { switchFrontBack() }
         b.txtProjPort?.setOnClickListener { openList(ListKind.PROJECTS) }
         b.btnMenuPort?.setOnClickListener { openMenu(s.menuTab) }
         b.btnAfPort?.setOnClickListener { b.btnFocusAf.performClick() }
@@ -1743,6 +1744,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             if (focusMode != FocusMode.MANUAL) setManualFocus(sliderValue())
             openFocusPage()
         }
+    }
+
+    /** Ganti kamera depan ↔ kamera utama belakang. */
+    private fun switchFrontBack() {
+        if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+        val cur = lens ?: return
+        val target = if (cur.front) {
+            lenses.firstOrNull { it.type == "Wide (utama)" } ?: lenses.firstOrNull { !it.front }
+        } else lenses.firstOrNull { it.front }
+        if (target == null) { toast(if (cur.front) "Kamera belakang tidak ditemukan" else "Kamera depan tidak ditemukan"); return }
+        s.lensId = target.id
+        s.zoom = 1f
+        zoomTarget = 1f
+        resetFocus()
+        s.awbCustom = false
+        s.torch = false
+        s.save()
+        openCamera()
     }
 
     /** Auto On = ISO, shutter, WB auto dan AE ±0. Auto Off = manual dari nilai live, shutter 180°. */
@@ -1777,6 +1796,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
     private fun updateMm() {
         b.txtZoomMm.text = zoomMmText()
         b.txtMmPort?.text = "${lens?.let { (it.eqFocal * s.zoom).roundToInt() } ?: "—"} mm"
+        // tombol tengah gaya Video Pro: focal saat ini, ketuk = pilih lensa
+        b.btnLensId?.text = lens?.let { if (it.front) "Depan" else "${(it.eqFocal * s.zoom).roundToInt()}mm" } ?: "—"
     }
 
     private fun updatePortParams() {
@@ -1803,15 +1824,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         b.txtFmt?.text = f?.let { val (w, h) = encodeSize(it); "${w}x${h}P" } ?: "—"
         b.txtFps?.text = if (s.fps > s.projectFps * 1.5f) "${s.fps}→${fpsText(s.projectFps)}fps" else "${fpsText(s.projectFps)}fps"
         val allAuto = s.isoAuto && s.shutterAuto && !s.awbCustom && s.awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO
-        b.btnAuto?.setTextColor(if (allAuto) color(R.color.accent_text) else Color.WHITE)
-        b.btnAuto?.text = if (allAuto) "Auto" else "Manual"
-        b.btnLock?.text = if (uiLocked) "Locked" else "Lock"
-        b.btnLock?.setTextColor(if (uiLocked) color(R.color.accent_text) else Color.WHITE)
+        b.btnAuto?.isActivated = allAuto
         b.btnRotLock?.setTextColor(if (rotLocked) color(R.color.accent_text) else Color.WHITE)
-        b.btnLensId?.text = lens?.let { if (it.front) "Depan" else "${it.eqFocal}mm" } ?: "—"
         val lockAlpha = if (uiLocked) 0.3f else 1f
         for (v in listOfNotNull<View>(b.pShutter, b.pIso, b.pAe, b.pWb, b.pPeaking, b.btnAuto,
-                b.btnRotLock, b.btnLensId, b.btnMenuPort, b.btnAfPort, b.btnMfPort)) v.alpha = lockAlpha
+                b.btnRotLock, b.btnSwitchCam, b.btnLensId, b.btnMenuPort, b.btnAfPort, b.btnMfPort)) v.alpha = lockAlpha
         b.btnLock?.isSelected = uiLocked
         val mf = focusMode == FocusMode.MANUAL
         b.btnAfPort?.text = if (!mf) "▸ AF" else "AF"

@@ -260,146 +260,151 @@ out = f'''<?xml version="1.0" encoding="utf-8"?>
             </LinearLayout>
         </FrameLayout>
 
-        <!-- ============ PANEL BAWAH ============ -->
-        <LinearLayout
+        <!-- ============ PANEL BAWAH (posisi diukur dari Xperia Video Pro) ============
+             Tiap anak PercentRowLayout ditaruh dengan pusat di tag = fraksi lebar layar. -->
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="#FF1E1E1E"
-            android:orientation="vertical"
-            android:paddingStart="12dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="12dp"
-            android:paddingBottom="12dp">
+            android:layout_height="230dp"
+            android:background="#FF222222">
 
-            <!-- baris 1: Auto · zoom W—T · Lock -->
-            <LinearLayout
+            <!-- baris 1 (pusat 28dp): Auto · W ━━●━━ T · Lock -->
+            <com.cinemapro.video.ui.PercentRowLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_height="52dp"
+                android:layout_marginTop="2dp">
                 <TextView
                     android:id="@+id/btnAuto"
-                    android:layout_width="58dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical"
+                    android:drawableBottom="@drawable/toggle_auto"
+                    android:drawablePadding="3dp"
                     android:gravity="center"
+                    android:padding="4dp"
+                    android:tag="0.077"
                     android:text="Auto"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
+                    android:textColor="#FFBDBDBD"
+                    android:textSize="13sp" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_gravity="center_vertical"
+                    android:tag="0.264"
                     android:text="W"
-                    android:textColor="@color/white"
-                    android:textSize="13sp" />
+                    android:textColor="#FF9E9E9E"
+                    android:textSize="17sp" />
                 <com.cinemapro.video.ui.ZoomRockerView
                     android:id="@+id/zoomRockerH"
-                    android:layout_width="0dp"
-                    android:layout_height="36dp"
-                    android:layout_weight="1" />
+                    android:layout_width="162dp"
+                    android:layout_height="40dp"
+                    android:layout_gravity="center_vertical"
+                    android:tag="0.5" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="10dp"
+                    android:layout_gravity="center_vertical"
+                    android:tag="0.724"
                     android:text="T"
-                    android:textColor="@color/white"
-                    android:textSize="13sp" />
+                    android:textColor="#FF9E9E9E"
+                    android:textSize="17sp" />
                 <TextView
                     android:id="@+id/btnLock"
-                    android:layout_width="58dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical"
+                    android:drawableBottom="@drawable/ic_lock_state"
+                    android:drawablePadding="2dp"
                     android:gravity="center"
+                    android:padding="4dp"
+                    android:tag="0.93"
                     android:text="Lock"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                    android:textColor="#FFBDBDBD"
+                    android:textSize="13sp" />
+            </com.cinemapro.video.ui.PercentRowLayout>
 
-            <!-- baris 2: rotasi · lensa · mm · menu -->
-            <LinearLayout
+            <!-- baris 2 (pusat 75dp): rotasi · ganti kamera · mm · MENU -->
+            <com.cinemapro.video.ui.PercentRowLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_height="40dp"
+                android:layout_marginTop="55dp">
                 <TextView
                     android:id="@+id/btnRotLock"
                     android:layout_width="40dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center_vertical"
+                    android:background="@drawable/box_outline"
                     android:gravity="center"
+                    android:tag="0.069"
                     android:text="⟳"
-                    android:textColor="@color/white"
+                    android:textColor="@color/accent_text"
                     android:textSize="15sp" />
+                <ImageView
+                    android:id="@+id/btnSwitchCam"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center_vertical"
+                    android:contentDescription="Ganti kamera depan/belakang"
+                    android:padding="7dp"
+                    android:src="@drawable/ic_switch_camera"
+                    android:tag="0.19" />
                 <TextView
                     android:id="@+id/btnLensId"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="10dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center_vertical"
                     android:gravity="center"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
-                    android:text="ID 0"
+                    android:tag="0.5"
+                    android:text="26mm"
                     android:textColor="@color/accent_text"
-                    android:textSize="12sp" />
-                <TextView
-                    android:id="@+id/txtMmPort"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:text="26 mm"
-                    android:textColor="@color/white"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
                 <TextView
                     android:id="@+id/btnMenuPort"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center_vertical"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="MENU  ☰"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:tag="0.875"
+                    android:text="MENU  |  ☰"
+                    android:textColor="@color/accent_text"
+                    android:textSize="16sp" />
+            </com.cinemapro.video.ui.PercentRowLayout>
 
-            <!-- baris 3: DISP · Grab · REC · AF/MF -->
-            <LinearLayout
+            <!-- baris 3 (pusat 144dp): DISP · Grab · REC · AF  MF -->
+            <com.cinemapro.video.ui.PercentRowLayout
                 android:layout_width="match_parent"
-                android:layout_height="88dp"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_height="90dp"
+                android:layout_marginTop="99dp">
                 <TextView
                     android:id="@+id/btnDisp"
-                    android:layout_width="52dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/pill_bg"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_gravity="center_vertical"
                     android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:tag="0.118"
                     android:text="DISP"
                     android:textColor="@color/accent_text"
-                    android:textSize="11sp" />
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-                <TextView
-                    android:id="@+id/btnGrab"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/pill_bg"
-                    android:gravity="center"
-                    android:text="⛶"
-                    android:textColor="@color/white"
                     android:textSize="16sp" />
+                <ImageView
+                    android:id="@+id/btnGrab"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
+                    android:layout_gravity="center_vertical"
+                    android:background="@drawable/btn_grab"
+                    android:contentDescription="Grab"
+                    android:padding="13dp"
+                    android:src="@drawable/ic_camera"
+                    android:tag="0.29" />
                 <FrameLayout
-                    android:layout_width="80dp"
-                    android:layout_height="80dp"
-                    android:layout_marginStart="18dp"
-                    android:layout_marginEnd="18dp">
+                    android:layout_width="82dp"
+                    android:layout_height="82dp"
+                    android:layout_gravity="center_vertical"
+                    android:tag="0.5">
                     <View
                         android:id="@+id/btnRecord"
                         android:layout_width="match_parent"
@@ -417,34 +422,38 @@ out = f'''<?xml version="1.0" encoding="utf-8"?>
                         android:textColor="@color/rec_red"
                         android:textSize="16sp" />
                 </FrameLayout>
-                <LinearLayout
+                <TextView
+                    android:id="@+id/btnAfPort"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-                    <TextView
-                        android:id="@+id/btnAfPort"
-                        android:layout_width="52dp"
-                        android:layout_height="26dp"
-                        android:gravity="center"
-                        android:text="▸ AF"
-                        android:textColor="@color/accent_text"
-                        android:textSize="12sp" />
-                    <TextView
-                        android:id="@+id/btnMfPort"
-                        android:layout_width="52dp"
-                        android:layout_height="26dp"
-                        android:gravity="center"
-                        android:text="MF"
-                        android:textColor="@color/white"
-                        android:textSize="12sp" />
-                </LinearLayout>
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-            </LinearLayout>
+                    android:layout_height="40dp"
+                    android:layout_gravity="center_vertical"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:tag="0.745"
+                    android:text="▸ AF"
+                    android:textColor="@color/accent_text"
+                    android:textSize="16sp" />
+                <TextView
+                    android:id="@+id/btnMfPort"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_gravity="center_vertical"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:tag="0.865"
+                    android:text="MF"
+                    android:textColor="#FF9E9E9E"
+                    android:textSize="16sp" />
+            </com.cinemapro.video.ui.PercentRowLayout>
 
             <!-- tidak dipakai di potret (tetap ada untuk binding) -->
+            <TextView
+                android:id="@+id/txtMmPort"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
             <TextView
                 android:id="@+id/btnFiles"
                 android:layout_width="wrap_content"
@@ -456,7 +465,7 @@ out = f'''<?xml version="1.0" encoding="utf-8"?>
                 android:layout_height="1dp"
                 android:contentDescription="Klip terakhir"
                 android:visibility="gone" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- ============ SHEET: halaman panel (list/menu/fokus) ============ -->

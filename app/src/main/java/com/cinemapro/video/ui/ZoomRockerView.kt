@@ -49,10 +49,10 @@ class ZoomRockerView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (horizontal) {
             val cy = height / 2f
-            val th = 13f * d
+            val th = 18f * d
             rect.set(left - 4 * d, cy - th / 2, right + 4 * d, cy + th / 2)
             canvas.drawRoundRect(rect, th / 2, th / 2, track)
-            canvas.drawCircle(midX + pos * (right - left) / 2f, cy, 8.5f * d, knob)
+            canvas.drawCircle(midX + pos * (right - left) / 2f, cy, 11f * d, knob)
             return
         }
         val cx = width / 2f

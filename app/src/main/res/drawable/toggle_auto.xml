@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sakelar Auto: knob kiri abu = manual, knob kanan kuning = auto -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true">
+        <layer-list>
+            <item android:width="36dp" android:height="20dp"><shape><solid android:color="#00000000" /></shape></item>
+            <item android:width="32dp" android:height="10dp" android:gravity="center">
+                <shape><solid android:color="#FF0E0E0E" /><corners android:radius="5dp" /></shape>
+            </item>
+            <item android:width="20dp" android:height="20dp" android:gravity="end|center_vertical">
+                <shape android:shape="oval"><solid android:color="#FFFFE100" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item android:width="36dp" android:height="20dp"><shape><solid android:color="#00000000" /></shape></item>
+            <item android:width="32dp" android:height="10dp" android:gravity="center">
+                <shape><solid android:color="#FF0E0E0E" /><corners android:radius="5dp" /></shape>
+            </item>
+            <item android:width="20dp" android:height="20dp" android:gravity="start|center_vertical">
+                <shape android:shape="oval"><solid android:color="#FF8A8A8A" /></shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>
