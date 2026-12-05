@@ -1827,8 +1827,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (uiLocked) {
-            val x = ev.rawX.toInt()
-            val y = ev.rawY.toInt()
+            // koordinat jendela (sama dengan getGlobalVisibleRect), bukan layar:
+            // rawX/rawY meleset setinggi status bar/notch sehingga Lock tak bisa ditekan
+            val x = ev.x.toInt()
+            val y = ev.y.toInt()
             if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
                 // Seperti Video Pro: pengaturan terkunci; REC, Grab, zoom, DISP dan Lock tetap aktif
                 lockGestureAllowed = listOfNotNull<View>(

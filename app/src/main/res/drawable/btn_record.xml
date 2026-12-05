@@ -1,18 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Tombol REC gaya Xperia Video Pro: halo abu gelap, cincin putih tipis, isi gelap. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Sedang merekam -->
+    <!-- Sedang merekam: isi merah -->
     <item android:state_selected="true">
         <layer-list>
             <item>
-                <shape android:shape="oval">
-                    <solid android:color="#FF111111" />
-                    <stroke android:width="3dp" android:color="#FF555555" />
-                </shape>
+                <shape android:shape="oval"><solid android:color="#FF2E2E2E" /></shape>
             </item>
-            <item android:left="8dp" android:top="8dp" android:right="8dp" android:bottom="8dp">
-                <shape android:shape="oval">
-                    <solid android:color="@color/rec_red" />
-                </shape>
+            <item android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp">
+                <shape android:shape="oval"><solid android:color="#FFE6E6E6" /></shape>
+            </item>
+            <item android:left="7.5dp" android:top="7.5dp" android:right="7.5dp" android:bottom="7.5dp">
+                <shape android:shape="oval"><solid android:color="#FFE0202B" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <!-- Ditekan -->
+    <item android:state_pressed="true">
+        <layer-list>
+            <item>
+                <shape android:shape="oval"><solid android:color="#FF2E2E2E" /></shape>
+            </item>
+            <item android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp">
+                <shape android:shape="oval"><solid android:color="#FFBDBDBD" /></shape>
+            </item>
+            <item android:left="7.5dp" android:top="7.5dp" android:right="7.5dp" android:bottom="7.5dp">
+                <shape android:shape="oval"><solid android:color="#FF33262A" /></shape>
             </item>
         </layer-list>
     </item>
@@ -20,16 +33,13 @@
     <item>
         <layer-list>
             <item>
-                <shape android:shape="oval">
-                    <solid android:color="#FF111111" />
-                    <stroke android:width="3dp" android:color="#FF555555" />
-                </shape>
+                <shape android:shape="oval"><solid android:color="#FF2E2E2E" /></shape>
             </item>
-            <item android:left="8dp" android:top="8dp" android:right="8dp" android:bottom="8dp">
-                <shape android:shape="oval">
-                    <solid android:color="#FF1A0A0A" />
-                    <stroke android:width="2dp" android:color="@color/rec_red" />
-                </shape>
+            <item android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp">
+                <shape android:shape="oval"><solid android:color="#FFE6E6E6" /></shape>
+            </item>
+            <item android:left="7.5dp" android:top="7.5dp" android:right="7.5dp" android:bottom="7.5dp">
+                <shape android:shape="oval"><solid android:color="#FF1E1416" /></shape>
             </item>
         </layer-list>
     </item>

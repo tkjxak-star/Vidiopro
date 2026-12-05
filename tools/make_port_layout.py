@@ -415,8 +415,7 @@ out = f'''<?xml version="1.0" encoding="utf-8"?>
                         android:layout_gravity="center"
                         android:text="REC"
                         android:textColor="@color/rec_red"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:textSize="16sp" />
                 </FrameLayout>
                 <LinearLayout
                     android:layout_width="wrap_content"
