@@ -186,6 +186,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         hideSystemBars()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         s = Settings(this)
+        if (!rotLocked) requestedOrientation = orientationRequest()
 
         renderer = GlRenderer()
         renderer.listener = this
@@ -200,7 +201,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
 
     override fun onResume() {
         super.onResume()
-        if (recorder == null && !rotLocked) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        if (recorder == null && !rotLocked) requestedOrientation = orientationRequest()
         hideSystemBars()
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -789,6 +790,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
         val list = mutableListOf<Row>()
         list += Row("Open project", "›", "project")
         list += Row("Cinema Library", "›", "library")
+        list += Row("Orientasi layar", orientLabel(), "orient")
         list += Row("Stabiliser", stabLabel(s.stabMode), "stab")
         list += Row("Metered manual", onOff(s.meteredManual), "metered")
         list += Row("Frame lines", onOff(s.frameLines), "frame")
@@ -960,6 +962,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             "torch" -> { s.torch = !s.torch; pushShot() }
             "aeLock" -> { s.aeLock = !s.aeLock; pushShot() }
             "rot" -> { s.rotate180 = !s.rotate180; applyRotation() }
+            "orient" -> {
+                if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return }
+                s.orient = (s.orient + 1) % 3
+                rotLocked = false
+                s.save()
+                toast("Orientasi layar: ${orientLabel()}")
+                requestedOrientation = orientationRequest()
+            }
             "reset" -> resetAll()
         }
         s.save()
@@ -1454,7 +1464,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             handler.post {
                 recorder = null
                 stopping = false
-                if (!rotLocked) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                if (!rotLocked) requestedOrientation = orientationRequest()
                 b.txtTimecode.text = "00:00:00:00"
                 if (ok) {
                     toast("Tersimpan: Movies/CinemaVideoPro/${s.project}")
@@ -1712,7 +1722,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             if (recorder != null) { toast("Tidak bisa diubah saat merekam"); return@setOnClickListener }
             rotLocked = !rotLocked
             requestedOrientation = if (rotLocked) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                else orientationRequest()
             toast(if (rotLocked) "Rotasi layar dikunci" else "Rotasi layar otomatis")
             updateUi()
         }
@@ -1813,6 +1823,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener,
             if (!allowed) return true
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    private fun orientationRequest() = when (s.orient) {
+        1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        2 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
+    private fun orientLabel() = when (s.orient) {
+        1 -> "Portrait"
+        2 -> "Auto"
+        else -> "Landscape"
     }
 
     private val stabOrder = listOf(3, 1, 2, 0)

@@ -51,6 +51,8 @@ class Settings(context: Context) {
     var faceAf = p.getBoolean("faceAf", false)
     var aperture = 0f
     var menuTab = p.getInt("menuTab", 1)
+    /** Orientasi layar: 0 = Landscape (default), 1 = Portrait, 2 = Auto (ikut sensor). */
+    var orient = p.getInt("orient", 0)
     var torch = false
     var clean = false
 
@@ -89,6 +91,7 @@ class Settings(context: Context) {
             .putBoolean("rot180", rotate180)
             .putBoolean("faceAf", faceAf)
             .putInt("menuTab", menuTab)
+            .putInt("orient", orient)
             .apply()
     }
 
